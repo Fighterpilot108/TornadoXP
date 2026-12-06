@@ -1,0 +1,244 @@
+# TornadoXP User Guide
+
+Version 1.0
+
+This guide shows you how to install TornadoXP, go live with real weather, play a recorded tornado day, and set
+TornadoXP up the way you like.
+
+> **Not an official warning source.** TornadoXP is a flight simulator add-on. Never use it to make safety decisions.
+> For real severe weather, rely on NOAA Weather Radio, weather.gov, local TV and radio, and Wireless Emergency
+> Alerts on your phone.
+
+## Contents
+
+1. [Installing](#1-installing)
+2. [The Radar Station](#2-the-radar-station)
+3. [Going live](#3-going-live)
+4. [Playing a scenario](#4-playing-a-scenario)
+5. [Settings](#5-settings)
+
+---
+
+## 1. Installing
+
+You need:
+
+- X-Plane 12.3 or newer
+- Windows 10 or 11, 64-bit
+- An internet connection for live mode (scenarios work offline)
+- About 800 MB of free disk space
+
+Steps:
+
+1. Close X-Plane.
+2. Unzip the download. Inside is a folder called `TornadoXP`.
+3. Copy the `TornadoXP` folder into `X-Plane 12/Resources/plugins/`.
+4. Check that this file exists: `X-Plane 12/Resources/plugins/TornadoXP/win_x64/TornadoXP.xpl`.
+   If you see `TornadoXP/TornadoXP/...` instead, you copied one folder too deep: move the inner `TornadoXP`
+   folder up one level.
+5. Start X-Plane and load any flight. The **Plugins** menu now has a **TornadoXP** entry.
+
+**Updating:** close X-Plane, delete the old `TornadoXP` folder, and copy in the new one. Your settings are kept.
+
+**Uninstalling:** delete the `TornadoXP` folder. Your settings are saved in
+`X-Plane 12/Output/preferences/TornadoXP.json`; delete that file too for a clean removal.
+
+---
+
+## 2. The Radar Station
+
+Everything in TornadoXP is done from the Radar Station window. Open it from
+**Plugins > TornadoXP > Radar Station**.
+
+You can also bind the command `tornadoxp/radar_station` to a key or joystick button (X-Plane **Settings >
+Keyboard** or **Joystick**) to show and hide it.
+
+### The disclaimer
+
+The first time you open the Radar Station, a disclaimer appears. Read it and press **Acknowledge**. Live mode stays
+locked until you do. You only see it again if its text changes in a later version, or if you press **Show
+disclaimer** in Settings.
+
+### Tabs
+
+The window has three tabs along the top:
+
+- **Radar** - the live radar scope, the list of tornado warnings and the weather radio controls.
+- **Scenarios** - pick and start a recorded tornado day.
+- **Settings** - everything you can change (see [Settings](#5-settings)).
+
+Drag the blue title bar to move the window. Close it with the **x** in the top right corner; TornadoXP keeps
+running while the window is closed.
+
+---
+
+## 3. Going live
+
+Live mode shows real radar and real tornado warnings around your aircraft, as they happen. Storms build in
+X-Plane's clouds from the radar, and tornadoes come down when tornado warnings are issued.
+
+### Before you start
+
+1. **Set X-Plane to the real date and time.** In X-Plane's weather and time settings, use the real date and time
+   (or set them to now by hand). Live mode follows X-Plane's clock, so warnings only line up with the radar and sky
+   when X-Plane's time is right.
+2. **Turn on real weather** in X-Plane, so the sky around the storms matches the day.
+3. **Fly where the weather is.** TornadoXP only looks at the area around your aircraft (250 NM by default). On a
+   quiet day there may be nothing to see. The Storm Prediction Center's outlooks (spc.noaa.gov) show where severe
+   storms are expected; start at an airport inside the risk area.
+
+### Starting live mode
+
+1. Open the Radar Station and go to the **Radar** tab.
+2. Press **Go Live** (in the **Feed** box on the left).
+3. Wait a minute or two. TornadoXP downloads the latest radar scans and warnings in the background. The radar
+   across the US appears within a few seconds; storms then appear in X-Plane's sky as they are found. While it is
+   loading, a progress bar at the bottom of the Radar Station shows what it is doing (warning texts, radar scans,
+   finding storms), so you can see it is working.
+4. When a tornado warning is issued, its polygon appears on the scope and in the warning list. Whether a tornado
+   actually comes down, and how strong it is, depends on your **Tornado brain** setting.
+
+### Reading the Radar tab
+
+- **Scope** - radar reflectivity around your aircraft (the arrow in the middle), county lines, town names, range
+  rings and tornado warning polygons.
+  - Red polygons are tornado warnings.
+  - Polygons flashing white and red are **TOR OBSERVED**: a tornado has been reported, or the warning says
+    considerable or catastrophic damage, a particularly dangerous situation, or a tornado emergency.
+  - The selected warning turns magenta.
+  - Dashed red outlines are **OUT OF RANGE** tornado warnings: warnings in force anywhere else in the US, beyond
+    your live range. They are shown for information only: they are not in the warning list, and they don't make
+    storms, tornadoes, radio warnings or sirens.
+  - Radar shows across the whole US in live mode: in full detail within your live range, and in a little less
+    detail beyond it, so you can drag the scope anywhere.
+- **Range** - 25, 50, 100 or 250 NM from your aircraft to the edge of the scope. You can also use the mouse wheel
+  over the scope. Drag the scope to look around; **Center on aircraft** brings it back.
+- **Show on scope** - turn radar, county lines, warnings, town names and range rings on or off.
+- **Spawn at airport** - move your aircraft to an airport picked on the map:
+  1. Right-click anywhere on the scope. The box shows the closest airport to that spot and the closest airport with
+     a paved runway, each with its runway surface and length. Both are marked on the scope.
+  2. The closest one is selected; click the other to use it instead.
+  3. Press **Spawn aircraft**. X-Plane starts a new flight with your aircraft on that airport's longest runway (or its
+     longest paved runway, for the paved pick), engines running, at the current date and time.
+
+  A running scenario carries on at the same moment. Live mode restarts around your new position, since it only
+  covers the area around your aircraft.
+- **Display** - **Dark Mode** switches the window to dark colours.
+- **Tornado warnings** - every warning in force. Click one to select it.
+- **Selected warning** - the counties, whether the tornado is radar indicated or observed, its motion, when it
+  was issued and expires, and its distance from you. **Show warning text...** opens the full warning text in a
+  window beside the Radar Station.
+- **Weather radio** - if radio warnings are on (see [Settings](#5-settings)), a computer voice reads new warnings
+  near you. **Replay** reads the last one again, **Skip** moves to the next one waiting, and **Stop** silences the
+  current reading (new warnings are still read).
+
+### Stopping
+
+Press **Stop** in the **Feed** box. Storms and tornadoes are removed, and X-Plane's weather returns to normal over
+the next minute or two.
+
+---
+
+## 4. Playing a scenario
+
+Scenarios are real tornado days, recorded from archived radar and warnings, that play start to finish. They work
+offline and don't need X-Plane set to any particular date: TornadoXP sets the date and time for you.
+
+TornadoXP 1.0 comes with four days:
+
+- **20 June 2025** - Enderlin, North Dakota (EF5)
+- **17 April 2026** - Upper Midwest outbreak (SE Minnesota, W Wisconsin, NE Iowa)
+- **23 April 2026** - Enid, Oklahoma (EF4)
+- **11 June 2026** - Chicago area outbreak
+
+### Steps
+
+1. **Load the aircraft you want to fly.** The scenario uses your current aircraft and livery.
+2. Open the Radar Station and go to the **Scenarios** tab.
+3. **Pick a day** from the drop-down list in the **Scenario** box. A short description and the number of warnings
+   and reported tornadoes appear under it.
+4. **Pick a start time.** The map in the middle is a preview of the day:
+   - Use **< Play loop >** and the time slider under the map to move through the day. The radar, the warnings in
+     force and the tornadoes that were actually reported (triangles) update as you go.
+   - The date and time you will start at are shown under the map.
+5. **Pick a start airport.** There are two ways:
+   - **From the list** on the left: the airports nearest the action with a runway of 3,000 ft or more. Click one to
+     select it. The selected airport has a white ring on the map.
+   - **From the map**: right-click anywhere on the map (the same as on the Radar tab). The **Map pick** box shows the closest airport to that spot and
+     the closest airport with a paved runway, with each one's runway surface, length and distance. The closest one
+     is selected; click the other to use it instead. The chosen airport is highlighted in the list.
+6. **Zoom the map** if you need a closer look: the **Zoom** buttons (Full, 100, 50, 25 NM) or the mouse wheel over
+   the map. Drag the map with the left mouse button to move around while zoomed in.
+7. Check the **Start** box: it shows the airport, runway, date and time.
+8. Press **Play Scenario**.
+
+X-Plane loads a new flight: your aircraft on the airport's longest runway (or its longest paved runway, if you
+picked the paved airport), engines running, real weather, at the chosen date and time. Once the flight has loaded,
+the scenario starts and the Radar Station switches to the **Radar** tab. From there it works just like live mode.
+
+To end a scenario, press **Stop** in the Radar tab's **Feed** box.
+
+---
+
+## 5. Settings
+
+Open the **Settings** tab in the Radar Station. There is no OK or Apply button: every change takes effect right
+away and is saved for next time.
+
+### Tornado brain
+
+Decides which tornado warnings produce a tornado, when, how strong, and for how long.
+
+- **Realistic** (default) - follows real tornado statistics. Most tornado warnings do not produce a tornado, and
+  most tornadoes are weak. The chance is higher on days with a higher Storm Prediction Center tornado risk, and
+  warnings that say a tornado has been observed always produce one.
+- **Boosted** - a higher chance of a tornado for each warning, and stronger tornadoes more often.
+- **Max** - every tornado warning produces a tornado.
+
+### Window
+
+Where the Radar Station is shown:
+
+- **Floating in X-Plane** (default) - a window inside X-Plane's screen.
+- **Popped out (own window)** - a separate Windows window you can move to another monitor.
+- **VR** - inside the headset, when X-Plane is in VR.
+
+### About
+
+The version, the data sources, and **Show disclaimer** to read the disclaimer again.
+
+### Radio warnings
+
+A computer voice reads new tornado warnings aloud, after the alert tones. It is **off by default**.
+
+- **Enable radio warnings** - turns the weather radio on or off.
+- **Read warnings within** - only warnings within 25, 50, 100 (default) or 250 NM of your aircraft are read.
+  **All** reads every warning.
+- **Radio volume** - the voice and tones.
+
+### Sounds
+
+- **Master volume** - all TornadoXP sounds.
+- **Outdoor warning sirens** - sirens sound in towns inside a tornado warning, heard when you are near them.
+  **Siren volume** sets how loud.
+- **Tornado roar** - the roar of a tornado, louder the closer you get. **Roar volume** sets how loud.
+
+### Live feed
+
+- **Radar range** - how far around your aircraft live mode looks for storms and warnings: **100 NM** or
+  **250 NM** (default). A change takes effect the next time you press **Go Live**.
+
+### Flight
+
+- **Tornado winds affect the aircraft** (default on) - the tornado's winds push, lift and roll your aircraft when
+  you get close: from heavy turbulence at the edge to being thrown about in the core.
+- **Wind strength** - from 0 to 300% (default 300%). Lower it if the winds are too violent for you.
+- **Freeze aircraft while watching** (default off) - holds your aircraft still while live mode or a scenario is
+  running, so you can watch the storms without flying. A frozen aircraft is not moved by tornado winds.
+
+---
+
+## Getting help
+
+- Check `X-Plane 12/Log.txt` for lines starting with `TornadoXP`; they say what the plugin is doing.
+- See `README.md` for an overview, `CREDITS.txt` for data sources and credits, and `LICENSE.txt` for the license.

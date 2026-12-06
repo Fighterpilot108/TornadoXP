@@ -1,0 +1,30 @@
+# --- build output and downloads
+build/
+third_party/dl/
+third_party/XPSDK/
+*.exe
+*.obj
+*.pdb
+*.log
+__pycache__/
+*.pyc
+
+# --- local, never shared
+xplane_path.txt
+
+# --- generated or large data (shipped in the release zip, made by the tools in this repository)
+art/
+scenarios/
+scenarios_archive/
+scenario_cache/
+test_warnings/
+
+# --- development: previews, screenshots, experiments
+previews/
+viz/
+index.html
+voicetest/out/
+voicetest/dl_piper/
+voicetest/dl_voices/
+sirens/*
+!sirens/sirens_us.txt

@@ -1,0 +1,733 @@
+// TornadoXP - warning feed reader.
+//
+// Reads <plugin>/feed/ (written by the developer-only tools/warnsim.py, not shipped) with what a live feed shows at
+// that moment (later the live IEM feed fills the same folder, so the test and live paths share this code):
+//   sbw.geojson          warnings active now: polygon, tags, status (NEW / CON / CAN), IEM geojson/sbw.py format
+//   nwstext/<id>.txt     product texts; the TIME...MOT...LOC line gives the storm's position and motion
+//   clock.json           test feeds: scenario time and speed-up (live: UTC)
+//   truth.json           test feeds: where the storms really are (shown on the map, never used for placement)
+// Files are polled by modification time; a file caught mid-write is simply read again at the next poll.
+// Nothing here touches the network.
+#include "json.h"
+#include "tornadoxp.h"
+
+#include "XPLMDataAccess.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <random>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace tx {
+
+namespace {
+constexpr double kPi = 3.14159265358979;
+
+struct Motion { double time = 0, lat = 0, lon = 0; float dirFrom = 0, kt = 0; };
+
+bool sRunning = false;
+float sPollT = 0;
+std::vector<FeedWarning> sWarn;
+std::vector<TruthStorm> sTruth;
+std::map<std::string, Motion> sMotion;  // product id -> its TIME...MOT...LOC (read once)
+std::map<std::string, fs::file_time_type> sStamp;
+double sClockNow = 0, sClockWall = 0;
+float sRate = 1;
+bool sHaveClock = false, sSimulated = false;
+bool sRestarted = false;
+bool sStaleDropped = false;  // a stopped simulated feed's warnings are ignored  // the feed clock jumped (a new or restarted scenario): storms start over
+std::string sStatus = "Feed off";
+// Warnings added with "Add storm" (feed window): simulated in the plugin itself, merged into every read.
+std::vector<FeedWarning> sManual;
+int sManualN = 0;
+std::mt19937 sManualRng(20261202);
+std::map<std::string, std::string> sManualText;  // product id -> text made here (test warnings), for the radio
+
+// Historical scenario (docs/PLAN_radar_scenario.md R2): real past warnings from <plugin>/scenarios/<name>/,
+// revealed on X-Plane's own UTC clock (the sim shows that day's historical weather for the same date and time).
+struct ScenProduct {
+    FeedWarning w;
+    double polyEnd = 0;
+};
+bool sScenario = false;
+std::string sScenarioName;
+std::vector<ScenProduct> sScen;
+double sScenStart = 0, sScenEnd = 0, sScenYear0 = 0;  // window; 1 January 00Z of the scenario's year
+double sScenLast = 0;
+// Live mode (Phase 4): the same scenario format in <plugin>/live/, kept up to date by the live feed helper
+// (tools/tornadoxp_live, docs/PLAN_livefeed_cpp.md).
+// events.geojson is re-read when it changes; status.json tells how fresh the feed is.
+bool sLive = false;
+fs::path sLiveDir;
+fs::path sTextDir;  // the running feed's nwstext/ folder (the weather radio reads the product texts)
+float sLiveT = 0;
+double sLiveWall = 0, sLiveRadar = 0;  // the live helper's last write (wall clock) and newest radar scan
+int sLiveTor = 0;
+std::string sLiveErr;
+bool sClockWarned = false;
+
+// X-Plane's UTC time (date from the local date; the year is the scenario's: X-Plane has no year dataref)
+double SimUtc() {
+    static XPLMDataRef zt = XPLMFindDataRef("sim/time/zulu_time_sec"), lt = XPLMFindDataRef("sim/time/local_time_sec"),
+                       ld = XPLMFindDataRef("sim/time/local_date_days");
+    const double z = XPLMGetDataf(zt), l = XPLMGetDataf(lt);
+    int day = XPLMGetDatai(ld);  // 0 = 1 January
+    if (z - l < -43200) ++day;   // UTC is already the next day
+    else if (z - l > 43200) --day;
+    return sScenYear0 + day * 86400.0 + z;
+}
+
+void MergeManual() {
+    sWarn.erase(std::remove_if(sWarn.begin(), sWarn.end(), [](const FeedWarning& w) { return w.wfo == "MAN"; }),
+                sWarn.end());
+    for (const FeedWarning& w : sManual) sWarn.push_back(w);
+}
+
+double WallNow() {
+    using namespace std::chrono;
+    return duration<double>(system_clock::now().time_since_epoch()).count();
+}
+
+// "2026-05-12T21:34:00Z" -> unix seconds (UTC)
+double ParseIso(const std::string& s) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+    if (std::sscanf(s.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &se) < 5) return 0;
+    y -= mo <= 2;  // days from civil (Howard Hinnant)
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = unsigned(y - era * 400);
+    const unsigned doy = (153u * unsigned(mo + (mo > 2 ? -3 : 9)) + 2u) / 5u + unsigned(d) - 1u;
+    const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    const double days = double(era) * 146097.0 + double(doe) - 719468.0;
+    return days * 86400.0 + h * 3600.0 + mi * 60.0 + se;
+}
+
+std::string ReadFile(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return {};
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+// TIME...MOT...LOC 2134Z 246DEG 28KT 3910 9649   (lat/lon in hundredths of a degree, longitude west)
+bool ParseMotion(const std::string& text, double issue, Motion& m) {
+    const size_t at = text.find("TIME...MOT...LOC");
+    if (at == std::string::npos) return false;
+    std::istringstream ls(text.substr(at + 16, text.find('\n', at) - at - 16));
+    std::string hhmm, deg, kt;
+    long la = 0, lo = 0;
+    if (!(ls >> hhmm >> deg >> kt >> la >> lo) || hhmm.size() < 4) return false;
+    const int hh = std::atoi(hhmm.substr(0, 2).c_str()), mm = std::atoi(hhmm.substr(2, 2).c_str());
+    // the time of day belongs to the day of the product (or the day before, just after 00Z)
+    double t = std::floor(issue / 86400.0) * 86400.0 + hh * 3600.0 + mm * 60.0;
+    if (t > issue + 3 * 3600.0) t -= 86400.0;
+    if (t < issue - 21 * 3600.0) t += 86400.0;
+    m.time = t;
+    m.dirFrom = float(std::atof(deg.c_str()));
+    m.kt = float(std::atof(kt.c_str()));
+    m.lat = la / 100.0;
+    m.lon = -lo / 100.0;  // positive west in the text (9649 = 96.49 W)
+    return true;
+}
+
+bool Changed(const fs::path& p) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (ec) return false;
+    auto it = sStamp.find(p.string());
+    if (it != sStamp.end() && it->second == t) return false;
+    sStamp[p.string()] = t;
+    return true;
+}
+void Forget(const fs::path& p) { sStamp.erase(p.string()); }  // read failed: try again next poll
+
+void ReadClock(const fs::path& dir) {
+    const fs::path p = dir / "clock.json";
+    if (!Changed(p)) return;
+    JVal j;
+    if (!JParser(ReadFile(p)).Parse(j)) { Forget(p); return; }
+    const double before = FeedNow();
+    const bool hadClock = sHaveClock;
+    sClockNow = ParseIso(j["now"].str());
+    sClockWall = j["wall"].num(WallNow());
+    sRate = float(j["rate"].num(1));
+    sSimulated = j["simulated"].truthy();
+    sHaveClock = sClockNow > 0;
+    // Feed time jumped (a sender started or restarted its scenario clock): keep "Add storm" warnings at the
+    // same place in their life instead of suddenly in the future or the past.
+    const double shift = FeedNow() - before;
+    if (hadClock && std::fabs(shift) > Tune("feed.jump_s", 60)) {
+        sRestarted = true;
+        // product ids are office + minute: a restarted scenario reuses ids of the last run with other storms'
+        // texts (S1 got the old run's storm 3 position, 2026-12-02). Forget them and read everything again.
+        sMotion.clear();
+        Forget(dir / "sbw.geojson");
+        char b[120];
+        std::snprintf(b, sizeof b, "Feed: clock jumped %+.0f min (new or restarted scenario)", shift / 60.0);
+        Log(b);
+    }
+    if (std::fabs(shift) > 60.0)
+        for (FeedWarning& w : sManual) {
+            w.issue += shift;
+            w.expire += shift;
+            w.polyBegin += shift;
+            w.tmlTime += shift;
+        }
+    if (std::fabs(shift) > 60.0 && !sManual.empty()) MergeManual();
+}
+
+void ReadTruth(const fs::path& dir) {
+    const fs::path p = dir / "truth.json";
+    if (!Changed(p)) return;
+    JVal j;
+    if (!JParser(ReadFile(p)).Parse(j)) { Forget(p); return; }
+    sTruth.clear();
+    const JVal& a = j["storms"];
+    for (size_t i = 0; i < a.size(); ++i) {
+        TruthStorm t;
+        t.id = int(a[i]["storm"].num());
+        t.lat = a[i]["lat"].num();
+        t.lon = a[i]["lon"].num();
+        t.dirFrom = float(a[i]["dir_from"].num());
+        t.speedKt = float(a[i]["speed_kt"].num());
+        sTruth.push_back(t);
+    }
+}
+
+void ReadWarnings(const fs::path& dir) {
+    const fs::path p = dir / "sbw.geojson";
+    if (!Changed(p)) return;
+    JVal root;
+    if (!JParser(ReadFile(p)).Parse(root)) { Forget(p); return; }
+    std::vector<FeedWarning> out;
+    bool missingText = false;
+    const JVal& feats = root["features"];
+    for (size_t i = 0; i < feats.size(); ++i) {
+        const JVal& pr = feats[i]["properties"];
+        if (pr["phenomena"].str() != "TO" || pr["significance"].str() != "W") continue;
+        FeedWarning w;
+        w.wfo = pr["wfo"].str();
+        w.eventId = int(pr["eventid"].num());
+        w.status = pr["status"].str("NEW");
+        w.productId = pr["product_id"].str();
+        w.issue = ParseIso(pr["issue"].str());
+        w.expire = ParseIso(pr["expire"].str());
+        w.polyBegin = ParseIso(pr["polygon_begin"].str(pr["issue"].str()));
+        w.tornadoTag = pr["tornadotag"].str("RADAR INDICATED");
+        w.damageTag = pr["damagetag"].str("");
+        w.pds = pr["is_pds"].truthy();
+        w.emergency = pr["is_emergency"].truthy();
+        const int year = int(pr["year"].num(1970 + int(w.issue / 31556952.0)));
+        w.key = w.wfo + ".TO.W." + std::to_string(w.eventId) + "." + std::to_string(year);
+        // MultiPolygon [[[ [lon,lat], ... ]]] or Polygon [[ [lon,lat], ... ]]
+        const JVal& g = feats[i]["geometry"];
+        const JVal& ring = g["type"].str() == "Polygon" ? g["coordinates"][size_t(0)] : g["coordinates"][size_t(0)][size_t(0)];
+        for (size_t k = 0; k < ring.size(); ++k) w.poly.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
+        if (w.poly.size() > 1 && w.poly.front() == w.poly.back()) w.poly.pop_back();
+        auto it = sMotion.find(w.productId);
+        if (it == sMotion.end()) {
+            Motion m;
+            const std::string text = ReadFile(dir / "nwstext" / (w.productId + ".txt"));
+            if (!text.empty() && ParseMotion(text, w.polyBegin > 0 ? w.polyBegin : w.issue, m))
+                it = sMotion.emplace(w.productId, m).first;
+            else if (text.empty()) missingText = true;
+            else Log("Feed: no TIME...MOT...LOC in " + w.productId);
+        }
+        if (it != sMotion.end()) {
+            w.haveMotion = true;
+            w.tmlTime = it->second.time;
+            w.tmlLat = it->second.lat;
+            w.tmlLon = it->second.lon;
+            w.dirFrom = it->second.dirFrom;
+            w.speedKt = it->second.kt;
+        }
+        out.push_back(std::move(w));
+    }
+    if (missingText) Forget(p);  // a text not written yet: read the whole file again next poll
+    sWarn.swap(out);
+    MergeManual();
+}
+void ScenarioActive(double now) {
+    std::map<std::string, const ScenProduct*> cur;  // warning key -> its product in force now
+    for (const ScenProduct& p : sScen)
+        if (p.w.polyBegin <= now && now < p.polyEnd) cur[p.w.key] = &p;
+    sWarn.clear();
+    for (const auto& kv : cur)
+        if (kv.second->w.status != "CAN" && kv.second->w.status != "EXP") sWarn.push_back(kv.second->w);
+    MergeManual();
+}
+}  // namespace
+
+// ---------------------------------------------------------------- shared geometry helpers
+double DistKm(double la1, double lo1, double la2, double lo2) {
+    const double dn = (la1 - la2) * 111.32, de = (lo1 - lo2) * 111.32 * std::cos((la1 + la2) * 0.5 * kPi / 180.0);
+    return std::hypot(dn, de);
+}
+float BearingDeg(double la1, double lo1, double la2, double lo2) {
+    const double dn = la2 - la1, de = (lo2 - lo1) * std::cos((la1 + la2) * 0.5 * kPi / 180.0);
+    return float(std::fmod(std::atan2(de, dn) * 180.0 / kPi + 360.0, 360.0));
+}
+bool PointInPoly(double lat, double lon, const std::vector<LatLon>& poly) {
+    bool in = false;
+    for (size_t i = 0, n = poly.size(); i < n; ++i) {
+        const LatLon& a = poly[i];
+        const LatLon& b = poly[(i + 1) % n];
+        if ((a.first > lat) != (b.first > lat) && lon < (b.second - a.second) * (lat - a.first) / (b.first - a.first) + a.second)
+            in = !in;
+    }
+    return in;
+}
+void OffsetLatLon(double& lat, double& lon, double eastM, double northM) {
+    lat += northM / 111320.0;
+    lon += eastM / (111320.0 * std::cos(lat * kPi / 180.0));
+}
+std::string HhMmZ(double t) {
+    long long s = (long long)std::floor(t);
+    s = ((s % 86400) + 86400) % 86400;
+    char b[16];
+    std::snprintf(b, sizeof b, "%02lld%02lldZ", s / 3600, (s / 60) % 60);
+    return b;
+}
+
+// ---------------------------------------------------------------- feed
+void FeedStart() {
+    sRunning = true;
+    sPollT = 1e9f;  // read at once
+    sWarn.clear();
+    sTruth.clear();
+    sMotion.clear();
+    sStamp.clear();
+    sHaveClock = false;
+    sRestarted = false;
+    sManual.clear();
+    sManualText.clear();
+    OutlookUse((fs::u8path(gPluginDir) / "feed" / "outlook.json").u8string());
+    sTextDir = fs::u8path(gPluginDir) / "feed" / "nwstext";
+    Log("Feed: reading " + (fs::path(gPluginDir) / "feed").string());
+}
+
+std::string FeedProductText(const std::string& productId) {
+    if (productId.empty() || productId.find_first_of("/\\") != std::string::npos) return {};
+    auto it = sManualText.find(productId);
+    if (it != sManualText.end()) return it->second;
+    return ReadFile(sTextDir / (productId + ".txt"));
+}
+
+namespace {
+double Jan1(int yr) { return ParseIso(std::to_string(yr) + "-01-01T00:00:00Z"); }
+int YearOf(double t) {
+    int y = 1970 + int(t / 31556952.0);
+    if (Jan1(y) > t) --y;
+    if (Jan1(y + 1) <= t) ++y;
+    return y;
+}
+
+// a scenario's warnings/events.geojson (radarscen.py / the live feed helper) -> sScen, sScenStart, sScenEnd
+bool LoadEvents(const fs::path& file) {
+    JVal root;
+    if (!JParser(ReadFile(file)).Parse(root)) return false;
+    sScen.clear();
+    sScenStart = 1e18;
+    sScenEnd = 0;
+    const JVal& feats = root["features"];
+    for (size_t i = 0; i < feats.size(); ++i) {
+        const JVal& pr = feats[i]["properties"];
+        if (pr["phenomena"].str() != "TO") continue;
+        ScenProduct p;
+        FeedWarning& w = p.w;
+        w.wfo = pr["wfo"].str();
+        w.eventId = int(pr["eventid"].num());
+        w.status = pr["status"].str("NEW");
+        w.productId = pr["product_id"].str();
+        w.issue = ParseIso(pr["issue"].str());
+        w.expire = ParseIso(pr["expire"].str());
+        w.polyBegin = ParseIso(pr["polygon_begin"].str());
+        p.polyEnd = ParseIso(pr["polygon_end"].str());
+        w.tornadoTag = pr["tornadotag"].str("RADAR INDICATED");
+        w.damageTag = pr["damagetag"].str("");
+        w.pds = pr["is_pds"].truthy();
+        w.emergency = pr["is_emergency"].truthy();
+        w.area = pr["locations"].str("");
+        const int year = 1970 + int(w.issue / 31556952.0);
+        w.key = w.wfo + ".TO.W." + std::to_string(w.eventId) + "." + std::to_string(year);
+        const JVal& g = feats[i]["geometry"];
+        const JVal& ring = g["type"].str() == "Polygon" ? g["coordinates"][size_t(0)] : g["coordinates"][size_t(0)][size_t(0)];
+        for (size_t k = 0; k < ring.size(); ++k) w.poly.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
+        if (w.poly.size() > 1 && w.poly.front() == w.poly.back()) w.poly.pop_back();
+        const JVal& m = pr["motion"];
+        if (m["points"].size() > 0) {
+            const std::string hhmm = m["time"].str("0000");
+            double t = std::floor(w.polyBegin / 86400.0) * 86400.0 + std::atoi(hhmm.substr(0, 2).c_str()) * 3600.0 +
+                       std::atoi(hhmm.substr(2, 2).c_str()) * 60.0;
+            if (t > w.polyBegin + 3 * 3600.0) t -= 86400.0;
+            w.haveMotion = true;
+            w.tmlTime = t;
+            w.tmlLat = m["points"][size_t(0)][size_t(0)].num();
+            w.tmlLon = m["points"][size_t(0)][size_t(1)].num();
+            w.dirFrom = float(m["dir_from"].num());
+            w.speedKt = float(m["kt"].num());
+        }
+        sScenStart = std::min(sScenStart, w.polyBegin);
+        sScenEnd = std::max(sScenEnd, p.polyEnd);
+        sScen.push_back(std::move(p));
+    }
+    return true;
+}
+
+// the live feed helper's status.json
+void ReadLiveStatus() {
+    const fs::path p = sLiveDir / "status.json";
+    if (!Changed(p)) return;
+    JVal j;
+    if (!JParser(ReadFile(p)).Parse(j)) { Forget(p); return; }
+    sLiveWall = j["wall"].num();
+    sLiveRadar = j["radar_last"].str().empty() ? 0 : ParseIso(j["radar_last"].str());
+    sLiveTor = int(j["tor_active"].num());
+    const std::string err = j["error"].str();
+    if (!err.empty() && err != sLiveErr) Log("Live feed error: " + err);
+    sLiveErr = err;
+}
+}  // namespace
+
+bool FeedStartLive(const std::string& dir) {
+    FeedStart();
+    sScen.clear();
+    sLive = true;
+    sLiveDir = fs::u8path(dir);
+    sTextDir = sLiveDir / "warnings" / "nwstext";
+    OutlookUse((sLiveDir / "outlook.json").u8string());
+    sLiveT = 1e9f;
+    sLiveWall = sLiveRadar = 0;
+    sLiveTor = 0;
+    sLiveErr.clear();
+    sClockWarned = false;
+    sScenStart = sScenEnd = 0;
+    sScenYear0 = Jan1(YearOf(WallNow()));  // X-Plane gives only the day of the year: live = this year
+    sScenario = true;
+    sScenarioName = "LIVE";
+    sScenLast = 0;
+    Log("Live: reading " + sLiveDir.string() + " (the live feed helper keeps it up to date)");
+    return true;
+}
+
+bool FeedLive() { return sRunning && sLive; }
+
+bool FeedStartScenario(const std::string& dir) {
+    FeedStart();
+    sScen.clear();
+    sLive = false;
+    const fs::path d = fs::u8path(dir);
+    sTextDir = d / "warnings" / "nwstext";
+    if (!LoadEvents(d / "warnings" / "events.geojson")) {
+        Log("Scenario: cannot read " + (d / "warnings" / "events.geojson").string());
+        sRunning = false;
+        return false;
+    }
+    // the scenario's year starts the X-Plane date (X-Plane only gives the day of the year)
+    sScenYear0 = Jan1(YearOf(sScenStart));
+    OutlookUse((d / "outlook.json").u8string());
+    sScenario = true;
+    sScenarioName = d.filename().u8string();
+    sHaveClock = false;
+    sScenLast = 0;
+    char b[200];
+    std::snprintf(b, sizeof b, "Scenario %s: %zu warning products, %s to %s (historical, replayed on X-Plane's clock)",
+                  sScenarioName.c_str(), sScen.size(), HhMmZ(sScenStart).c_str(), HhMmZ(sScenEnd).c_str());
+    Log(b);
+    return true;
+}
+
+bool FeedScenario() { return sRunning && sScenario; }
+std::string FeedScenarioName() { return sScenarioName; }
+double FeedScenarioStart() { return sScenStart; }
+
+void FeedStop() {
+    sScenario = false;
+    sLive = false;
+    sScen.clear();
+    sRunning = false;
+    sManual.clear();
+    sManualText.clear();
+    sWarn.clear();
+    sTruth.clear();
+    sStatus = "Feed off";
+    OutlookClear();
+}
+
+bool FeedRunning() { return sRunning; }
+bool FeedTakeRestart() {
+    const bool r = sRestarted;
+    sRestarted = false;
+    return r;
+}
+
+// A simulated tornado warning made here (no sender needed): a storm 25-55 km from the aircraft, clear of the
+// others, moving north-east; each one gets the next wording, so the shapes and EFs take turns.
+void FeedAddManualStorm() {
+    if (!sRunning) return;
+    const double now = FeedNow();
+    double aLat, aLon, aElev;
+    AircraftGeo(aLat, aLon, aElev);
+    std::uniform_real_distribution<double> U(0.0, 1.0);
+    double lat = aLat, lon = aLon;
+    for (int tryN = 0; tryN < 40; ++tryN) {
+        const double b = U(sManualRng) * 2 * kPi, d = (25 + 30 * U(sManualRng)) * 1000.0;
+        lat = aLat;
+        lon = aLon;
+        OffsetLatLon(lat, lon, d * std::sin(b), d * std::cos(b));
+        bool clear = true;
+        for (const Storm& s : StormList())
+            if (DistKm(lat, lon, s.lat, s.lon) < Tune("feed.manual_gap_km", 30)) clear = false;
+        if (clear) break;
+    }
+    static const char* kTor[4] = {"RADAR INDICATED", "OBSERVED", "OBSERVED", "OBSERVED"};
+    static const char* kDmg[4] = {"", "", "CONSIDERABLE", "CATASTROPHIC"};
+    const int k = sManualN % 4;
+    FeedWarning w;
+    ++sManualN;
+    w.wfo = "MAN";
+    w.eventId = sManualN;
+    w.status = "NEW";
+    w.productId = "manual-" + std::to_string(sManualN);
+    w.issue = w.polyBegin = now;
+    w.expire = now + Tune("feed.manual_min", 40) * 60.0;
+    w.tornadoTag = kTor[k];
+    w.damageTag = kDmg[k];
+    w.pds = k == 2;
+    w.emergency = k == 3;
+    w.key = "MAN.TO.W." + std::to_string(sManualN) + ".manual";
+    w.haveMotion = true;
+    w.tmlTime = now;
+    w.tmlLat = lat;
+    w.tmlLon = lon;
+    w.dirFrom = float(220 + 40 * U(sManualRng));
+    w.speedKt = float(25 + 15 * U(sManualRng));
+    // NWS-style polygon: narrow behind the storm, widening along its path to the warning's end
+    const double h = (w.dirFrom + 180.0) * kPi / 180.0, ux = std::sin(h), uy = std::cos(h), px = uy, py = -ux;
+    const double travel = w.speedKt * 1852.0 * (w.expire - now) / 3600.0;
+    const double back = 4000, wb = 5000, front = travel + 6000, wf = 9000 + 0.18 * travel;
+    const double corners[4][2] = {{-back, -wb}, {-back, wb}, {front, wf * 1.15}, {front, -wf * 0.85}};
+    for (const auto& c : corners) {
+        double la = lat, lo = lon;
+        OffsetLatLon(la, lo, c[0] * ux + c[1] * px, c[0] * uy + c[1] * py);
+        w.poly.push_back({la, lo});
+    }
+    sManual.push_back(w);
+    MergeManual();
+    char b[200];
+    std::snprintf(b, sizeof b, "Feed: added a manual warning MAN.%04d at %.3f, %.3f (%.0f km from you), from %03.0f at %.0f kt, %s%s%s",
+                  sManualN, lat, lon, DistKm(aLat, aLon, lat, lon), w.dirFrom, w.speedKt, w.tornadoTag.c_str(),
+                  w.damageTag.empty() ? "" : ", ", w.damageTag.c_str());
+    Log(b);
+}
+
+// Debug "Test warning" (user 2026-12-05): a tornado warning whose polygon is centred on the aircraft, with an
+// observed tornado test.warn_storm_km upwind coming straight at it, so everything fires: storm + tornado (the brain
+// picks its strength from an SPC tornado probability of test.warn_prob, default 5%), weather radio (a product text is
+// made here, clearly marked as a TornadoXP test), sirens under the polygon, roar, winds.
+void FeedAddTestWarning() {
+    if (!sRunning) return;
+    const double now = FeedNow();
+    double aLat, aLon, aElev;
+    AircraftGeo(aLat, aLon, aElev);
+    ++sManualN;
+    FeedWarning w;
+    w.wfo = "MAN";
+    w.eventId = sManualN;
+    w.status = "NEW";
+    w.productId = "test-" + std::to_string(sManualN);
+    w.issue = w.polyBegin = now;
+    w.expire = now + Tune("test.warn_min", 45) * 60.0;
+    w.tornadoTag = "OBSERVED";
+    w.key = "MAN.TO.W." + std::to_string(sManualN) + ".test";
+    w.testProb = std::clamp(Tune("test.warn_prob", 0.05f), 0.0f, 1.0f);
+    w.dirFrom = Tune("test.warn_from", 240);
+    w.speedKt = Tune("test.warn_kt", 30);
+    // the storm: upwind of the aircraft, moving at it
+    const double h = (w.dirFrom + 180.0) * kPi / 180.0, ux = std::sin(h), uy = std::cos(h), px = uy, py = -ux;
+    const double up = Tune("test.warn_storm_km", 6) * 1000.0;
+    double sLat = aLat, sLon = aLon;
+    OffsetLatLon(sLat, sLon, -up * ux, -up * uy);
+    w.haveMotion = true;
+    w.tmlTime = now;
+    w.tmlLat = sLat;
+    w.tmlLon = sLon;
+    // polygon centred on the aircraft, long along the motion, a little wider ahead
+    const double half = Tune("test.warn_len_km", 24) * 500.0, wid = Tune("test.warn_wid_km", 14) * 500.0;
+    const double corners[4][2] = {{-half, -wid * 0.8}, {-half, wid * 0.8}, {half, wid * 1.2}, {half, -wid * 1.2}};
+    for (const auto& c : corners) {
+        double la = aLat, lo = aLon;
+        OffsetLatLon(la, lo, c[0] * ux + c[1] * px, c[0] * uy + c[1] * py);
+        w.poly.push_back({la, lo});
+    }
+    // the product text the radio reads (NWS layout; spoken part ends before "&&")
+    static const char* kDir[16] = {"north", "north northeast", "northeast", "east northeast", "east", "east southeast",
+                                   "southeast", "south southeast", "south", "south southwest", "southwest",
+                                   "west southwest", "west", "west northwest", "northwest", "north northwest"};
+    auto dirName = [&](double deg) { return kDir[int(std::floor(std::fmod(deg + 360.0 + 11.25, 360.0) / 22.5)) % 16]; };
+    const double miles = up / 1609.344;
+    const int mph = int(std::lround(w.speedKt * 1.15078));
+    const std::string until = HhMmZ(w.expire), at = HhMmZ(now);
+    auto hhmm = [](const std::string& z) { return z.substr(0, 4); };
+    char txt[2400];
+    std::snprintf(txt, sizeof txt,
+                  "BULLETIN - EAS ACTIVATION REQUESTED\nTornado Warning\nTornadoXP Test Office\n\n"
+                  "The National Weather Service in TornadoXP Test Office has issued a\n\n"
+                  "* Tornado Warning for...\n  The area around your aircraft.\n\n"
+                  "* Until %s UTC.\n\n"
+                  "* At %s UTC, a confirmed tornado was located %.0f miles %s of your aircraft, moving %s at %d mph.\n\n"
+                  "  HAZARD...Damaging tornado.\n\n"
+                  "  SOURCE...Weather spotters confirmed tornado.\n\n"
+                  "  IMPACT...Flying debris will be dangerous to those caught without shelter. Mobile homes will be "
+                  "damaged or destroyed. Damage to roofs, windows, and vehicles will occur. Tree damage is likely.\n\n"
+                  "PRECAUTIONARY/PREPAREDNESS ACTIONS...\n\n"
+                  "To repeat, a tornado is on the ground. TAKE COVER NOW! Move to a basement or an interior room on the "
+                  "lowest floor of a sturdy building. Avoid windows.\n\n"
+                  "This is a TornadoXP test warning. It is not a real warning.\n\n&&\n",
+                  hhmm(until).c_str(), hhmm(at).c_str(), std::max(1.0, std::round(miles)), dirName(w.dirFrom),
+                  dirName(w.dirFrom + 180.0), mph);
+    sManualText[w.productId] = txt;
+    sManual.push_back(w);
+    MergeManual();
+    char b[220];
+    std::snprintf(b, sizeof b, "Feed: TEST WARNING MAN.%04d on the aircraft (%.3f, %.3f): observed tornado %.0f km %s, "
+                  "from %03.0f at %.0f kt, SPC tornado probability %.0f%% for the brain, until %s",
+                  sManualN, aLat, aLon, up / 1000.0, dirName(w.dirFrom), w.dirFrom, w.speedKt, w.testProb * 100.0,
+                  until.c_str());
+    Log(b);
+}
+
+void FeedPoll(float dt) {
+    if (!sRunning) return;
+    OutlookPoll(dt);
+    if (sScenario) {
+        const double now = SimUtc();
+        // the sim's time jumped (the user set another time): storms start over. Checked every frame, so it is the
+        // same frame the radar notices it (one rebuild, not two)
+        const bool jumped = sScenLast > 0 && (now < sScenLast - 60 || now > sScenLast + 1800);
+        if (jumped) {
+            sRestarted = true;
+            char b[120];
+            std::snprintf(b, sizeof b, "Scenario: X-Plane time jumped %+.0f min", (now - sScenLast) / 60.0);
+            Log(b);
+        }
+        sScenLast = now;
+        if (sLive) {
+            LiveFeedEnsure(dt);
+            sLiveT += dt;
+            if (sLiveT >= Tune("live.poll_s", 5)) {
+                sLiveT = 0;
+                ReadLiveStatus();
+                const fs::path ev = sLiveDir / "warnings" / "events.geojson";
+                if (Changed(ev)) {
+                    const size_t before = sScen.size();
+                    if (LoadEvents(ev)) {
+                        char b[120];
+                        std::snprintf(b, sizeof b, "Live: %zu tornado warning products (was %zu)", sScen.size(), before);
+                        if (sScen.size() != before) Log(b);
+                        sPollT = 1e9f;  // apply at once
+                    } else {
+                        Forget(ev);
+                    }
+                }
+                const double off = now - WallNow();
+                if (std::fabs(off) > Tune("live.clock_tol_s", 600)) {
+                    if (!sClockWarned) {
+                        char b[200];
+                        std::snprintf(b, sizeof b, "Live: X-Plane's clock is %+.0f min from real time (sim %s, real %s): set the date and time to now",
+                                      off / 60.0, HhMmZ(now).c_str(), HhMmZ(WallNow()).c_str());
+                        Log(b);
+                    }
+                    sClockWarned = true;
+                } else {
+                    sClockWarned = false;
+                }
+            }
+        }
+        sPollT += dt;
+        if (!jumped && sPollT < Tune("feed.poll_s", 2.0f)) return;
+        sPollT = 0;
+        ScenarioActive(now);
+        return;
+    }
+    sPollT += dt;
+    if (sPollT < Tune("feed.poll_s", 2.0f)) return;
+    sPollT = 0;
+    const fs::path dir = fs::path(gPluginDir) / "feed";
+    ReadClock(dir);
+    ReadWarnings(dir);
+    ReadTruth(dir);
+    // A simulated feed nobody updates any more (the sender was stopped, or files left from an earlier run):
+    // its warnings are withdrawn, so stale storms don't come back. "Add storm" warnings stay.
+    const bool stale = sHaveClock && sSimulated && WallNow() - sClockWall > Tune("feed.ignore_stale_s", 120);
+    if (stale && !sStaleDropped) {
+        Log("Feed: simulated feed not updated for 2 min (sender stopped?): its warnings are ignored");
+        sTruth.clear();
+    }
+    if (stale) {
+        sWarn.clear();
+        MergeManual();
+    }
+    if (!stale && sStaleDropped) Forget(dir / "sbw.geojson");  // the sender is back: read its warnings again
+    sStaleDropped = stale;
+}
+
+double FeedNow() {
+    if (sScenario) return SimUtc();
+    if (sHaveClock) return sClockNow + sRate * (WallNow() - sClockWall);
+    return WallNow();
+}
+float FeedRate() { return sHaveClock ? sRate : 1.0f; }
+const std::vector<FeedWarning>& FeedWarnings() { return sWarn; }
+const std::vector<TruthStorm>& FeedTruth() { return sTruth; }
+
+std::string FeedDescribe() {
+    if (!sRunning) return "Feed off";
+    if (sScenario) {
+        const double now = SimUtc();
+        int active = 0;
+        for (const FeedWarning& w : sWarn)
+            if (w.Active(now)) ++active;
+        char buf[240];
+        if (sLive) {
+            const double off = now - WallNow(), age = sLiveWall > 0 ? WallNow() - sLiveWall : -1;
+            std::string health;
+            if (sLiveWall <= 0) health = " - waiting for the live feed helper";
+            else if (age > Tune("live.stale_s", 180)) health = " - live feed helper STOPPED?";
+            else if (!sLiveErr.empty()) health = " - feed error (see Log.txt)";
+            if (std::fabs(off) > Tune("live.clock_tol_s", 600))
+                std::snprintf(buf, sizeof buf, "LIVE: X-Plane clock is %+.0f min off real time - set it to now%s", off / 60.0, health.c_str());
+            else
+                std::snprintf(buf, sizeof buf, "LIVE %s, %d tornado warning%s, radar %s%s", HhMmZ(now).c_str(), active,
+                              active == 1 ? "" : "s", sLiveRadar > 0 ? HhMmZ(sLiveRadar).c_str() : "none yet", health.c_str());
+            return buf;
+        }
+        if (now < sScenStart - 6 * 3600.0 || now > sScenEnd + 6 * 3600.0)
+            std::snprintf(buf, sizeof buf, "Scenario %s: X-Plane is at %s on another day - set the date and time", sScenarioName.c_str(),
+                          HhMmZ(now).c_str());
+        else
+            std::snprintf(buf, sizeof buf, "Scenario %s (historical) %s, %d warning%s", sScenarioName.c_str(), HhMmZ(now).c_str(),
+                          active, active == 1 ? "" : "s");
+        return buf;
+    }
+    if (!sHaveClock && sManual.empty()) return "Feed: waiting for Add storm / Test warning";
+    const float age = sHaveClock ? float(WallNow() - sClockWall) : 0.0f;
+    const double now = FeedNow();
+    int active = 0;
+    for (const FeedWarning& w : sWarn)
+        if (w.Active(now)) ++active;
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "Feed %s %s x%g, %d warning%s%s", sSimulated || !sHaveClock ? "(simulated)" : "",
+                  HhMmZ(now).c_str(), FeedRate(), active, active == 1 ? "" : "s",
+                  age > Tune("feed.stale_s", 60) ? " - STALE: sender stopped?" : "");
+    return buf;
+}
+
+}  // namespace tx

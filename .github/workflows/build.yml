@@ -1,0 +1,39 @@
+name: build
+# Manual only for now (Actions tab > build > Run workflow): the Linux build is not tested yet.
+on: [workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            cfg: -G "Visual Studio 17 2022" -A x64
+          - os: ubuntu-22.04
+            cfg: -DCMAKE_BUILD_TYPE=Release
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch X-Plane SDK
+        shell: bash
+        run: |
+          curl -sSL -o sdk.zip https://developer.x-plane.com/wp-content/plugins/code-sample-generation/sdk_zip_files/XPSDK430.zip
+          mkdir -p third_party/XPSDK && unzip -q sdk.zip -d third_party/XPSDK
+      - name: Generate art
+        run: python tools/gen_art.py art
+      - name: Install OpenGL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S . -B build ${{ matrix.cfg }}
+          cmake --build build --config Release
+          cp -r art build/TornadoXP/
+          # the live feed helper (Go live): tools/tornadoxp_live(.exe); no Python is shipped
+          mkdir -p build/TornadoXP/tools
+          cp build/tools/tornadoxp_live* build/TornadoXP/tools/
+          rm -f build/TornadoXP/tools/*.pdb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TornadoXP-${{ matrix.os }}
+          path: build/TornadoXP

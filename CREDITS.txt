@@ -1,0 +1,29 @@
+TornadoXP - credits
+
+TornadoXP
+Copyright (C) 2026 Fighterpilot108
+TornadoXP is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See LICENSE.txt for the full license text.
+The code and data from others listed below keep their own licenses.
+
+Code from others, built into the plugin and its tools
+- LZMA SDK / 7-Zip C decoder by Igor Pavlov (public domain), https://www.7-zip.org/sdk.html
+  Unpacks X-Plane's compressed scenery tiles so tornadoes can find the roads they cross (power flashes).
+- stb_image and stb_image_write by Sean Barrett (public domain / MIT), https://github.com/nothings/stb
+  Radar image decoding and writing.
+- X-Plane SDK by Laminar Research.
+
+Data
+- Storm warnings: Iowa Environmental Mesonet (IEM), Iowa State University, https://mesonet.agron.iastate.edu
+- Radar: NOAA Multi-Radar/Multi-Sensor (MRMS), via the NOAA Open Data Dissemination program on AWS.
+- Roads and power lines: X-Plane's own Global Scenery (read from the scenery installed with X-Plane).
+- Outdoor warning siren locations (sirens/sirens_us.txt): partly from OpenStreetMap, (c) OpenStreetMap contributors,
+  available under the Open Database License (ODbL 1.0), https://www.openstreetmap.org/copyright . The other sirens
+  in that file are placed by TornadoXP in towns found in X-Plane's Global Scenery street network.
+- Tornado outlooks: NOAA Storm Prediction Center, via the Iowa Environmental Mesonet.
+- Reported tornadoes in the scenarios: NWS local storm reports, via the Iowa Environmental Mesonet.
+- Airports (scenario start airports and Spawn at airport, map/airports.txt): X-Plane's airport data (apt.dat) by
+  Laminar Research and the X-Plane Scenery Gateway community, published under the GNU General Public License.
+- County lines and town names: US Census Bureau (public domain).
