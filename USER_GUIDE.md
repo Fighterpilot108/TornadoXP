@@ -81,7 +81,10 @@ X-Plane's clouds from the radar, and tornadoes come down when tornado warnings a
 
 1. **Set X-Plane to the real date and time.** In X-Plane's weather and time settings, use the real date and time
    (or set them to now by hand). Live mode follows X-Plane's clock, so warnings only line up with the radar and sky
-   when X-Plane's time is right.
+   when X-Plane's time is right. While X-Plane's clock is more than 10 minutes off, **Go Live** is greyed out and
+   the Feed box says so. Playing a scenario sets X-Plane to that day's date, so switch back to the real date and
+   time before going live again. If live mode is already running when the clock goes off, the status bar says
+   **Live feed paused**; it picks up again as soon as X-Plane is back on the real date and time.
 2. **Turn on real weather** in X-Plane, so the sky around the storms matches the day.
 3. **Fly where the weather is.** TornadoXP only looks at the area around your aircraft (250 NM by default). On a
    quiet day there may be nothing to see. The Storm Prediction Center's outlooks (spc.noaa.gov) show where severe

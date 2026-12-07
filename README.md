@@ -64,7 +64,8 @@ Open **Plugins > TornadoXP > Radar Station**. The first time, a disclaimer appea
 
 ### Live mode
 
-1. Set X-Plane to the real date and time, with real weather on.
+1. Set X-Plane to the real date and time, with real weather on (**Go Live** stays greyed out until X-Plane's clock is
+   right).
 2. In the Radar Station's **Radar** tab, press **Go Live**.
 3. The radar across the US appears within a few seconds; warnings within your live range and the detailed radar
    around you load in the background, with a progress bar at the bottom of the Radar Station. Storms appear as they

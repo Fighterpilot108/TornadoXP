@@ -64,13 +64,14 @@ int A(u32 c) { return int(c >> 24 & 255); }
 struct Theme {
     u32 face, hilite, light, shadow, dark, well, title;
     float text[3], wellText[3], note[3], titleText[3], selText[3];
+    float off[3], offHi[3];  // greyed-out (disabled) button label and its etched highlight
 };
 const Theme kLight = {C(192, 192, 192), C(255, 255, 255), C(223, 223, 223), C(128, 128, 128), C(10, 10, 10),
                       C(255, 255, 255), C(0, 0, 128),     {0, 0, 0},         {0, 0, 0},          {0.2f, 0.2f, 0.2f},
-                      {1, 1, 1},        {1, 1, 1}};
+                      {1, 1, 1},        {1, 1, 1},        {0.5f, 0.5f, 0.5f}, {1, 1, 1}};
 const Theme kDark = {C(58, 58, 58),     C(106, 106, 106), C(78, 78, 78),      C(34, 34, 34),      C(0, 0, 0),
                      C(30, 30, 30),     C(0, 0, 128),     {0.9f, 0.9f, 0.9f}, {0.9f, 0.9f, 0.9f}, {0.71f, 0.71f, 0.71f},
-                     {1, 1, 1},         {1, 1, 1}};
+                     {1, 1, 1},         {1, 1, 1},        {0.52f, 0.52f, 0.52f}, {0.36f, 0.36f, 0.36f}};
 
 // ------------------------------------------------------------------ software surface
 struct Surf {
@@ -402,6 +403,12 @@ void Btn(int x, int y, int w, int h, int id, const std::string& label, bool down
     sButtons.push_back({x, y, w, h, id});
     TextC(x + (down ? 1 : 0), y + (h - FontH()) / 2 + (down ? 1 : 0), w, label, T().text);
 }
+// a greyed-out button (Windows 95 disabled look: etched grey label); not clickable (no hit area)
+void BtnOff(int x, int y, int w, int h, const std::string& label) {
+    Raised(sChrome, x, y, w, h, T());
+    TextC(x + 1, y + (h - FontH()) / 2 + 1, w, label, T().offHi);
+    TextC(x, y + (h - FontH()) / 2, w, label, T().off);
+}
 void GroupBox(int x, int y, int w, int h, const std::string& title) {
     Group(sChrome, x, y + 6, w, h - 6, T());
     const int tw = TextW(title) + 8;
@@ -630,10 +637,16 @@ void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string
     Btn(202, kTabY, 96, 30, kTabSettings, "Settings", sTab == 1);
     if (sTab == 0) {
         // left column
+        // live mode needs X-Plane on the real date and time: otherwise Go Live is greyed out (Stop too, unless a
+        // scenario or live mode is running and needs stopping) and the box says why
         GroupBox(kLeftX, kTop, kLeftW, 136, "Feed");
-        Btn(kLeftX + 10, kTop + 20, kLeftW - 20, 30, kGoLive, "Go Live", FeedLive());
-        Btn(kLeftX + 10, kTop + 58, kLeftW - 20, 30, kStop, "Stop", false);
-        Text(kLeftX + 12, kTop + 100, FeedScenario() && !FeedLive() ? "Scenario playing" : "Scenarios: see the tab", t.note);
+        const bool realTime = XPlaneOnRealTime();
+        if (realTime) Btn(kLeftX + 10, kTop + 20, kLeftW - 20, 28, kGoLive, "Go Live", FeedLive());
+        else BtnOff(kLeftX + 10, kTop + 20, kLeftW - 20, 28, "Go Live");
+        if (realTime || FeedScenario()) Btn(kLeftX + 10, kTop + 52, kLeftW - 20, 28, kStop, "Stop", false);
+        else BtnOff(kLeftX + 10, kTop + 52, kLeftW - 20, 28, "Stop");
+        if (realTime) Text(kLeftX + 12, kTop + 92, FeedScenario() && !FeedLive() ? "Scenario playing" : "Scenarios: see the tab", t.note);
+        else Note(kLeftX + 12, kTop + 86, kLeftW - 24, "Switch X-Plane to the real date and time to use live features.");
         // 6 toggles, 28 high every 34 px (was 5 at 30 / 38: room for "Toggle Cancelled" above the status bar)
         GroupBox(kLeftX, kTop + 146, kLeftW, 226, "Show on scope");
         Btn(kLeftX + 10, kTop + 164, kLeftW - 20, 28, kTRadar, "Toggle Radar", gSettings.showRadar);
@@ -1090,6 +1103,7 @@ bool DrawLoading(int l, int t) {
     if (!sPendScen.empty() || sPendLive) {
         label = sPendWait < 0 ? "Loading the new flight in X-Plane..." : sPendLive ? "Restarting live mode..." : "Starting the scenario...";
     } else {
+        if (FeedLive() && !XPlaneOnRealTime()) return false;  // nothing loads on the wrong clock: the status bar says why
         bool on = false;
         if (FeedLive()) {
             const LiveProgress p = ReadLiveProgress();
@@ -1193,7 +1207,8 @@ void Draw(XPLMWindowID win, void*) {
                              std::to_string(sApScroll) + "," + std::to_string(sComboOpen) + "," + std::to_string(sLoopPlay) + "," +
                              std::to_string(sPickSerial) + "," + std::to_string(sPvZoom) + "," +
                              std::to_string(sSpawnSerial) + std::to_string(sSpawn.usePaved) + std::to_string(sPendLive) +
-                             std::to_string(sPendScen.empty()) + std::to_string(g.showCancelled);
+                             std::to_string(sPendScen.empty()) + std::to_string(g.showCancelled) +
+                             std::to_string(XPlaneOnRealTime());  // Feed box greyed out while X-Plane is off real time
     if (sChromeKey != ckey || sChromeTex.id == 0) {
         sChromeKey = ckey;
         BuildChrome(warns, sSel);
@@ -1302,7 +1317,11 @@ void Draw(XPLMWindowID win, void*) {
         }
     }
     // status bar
-    std::string st = FeedLive() ? "Live feed running" : FeedScenario() ? "Scenario: " + FeedScenarioName() : "No feed - Go Live or Play Scenario";
+    std::string st = FeedLive() ? (XPlaneOnRealTime() ? "Live feed running"
+                                                      : "Live feed paused - switch X-Plane to the real date and time")
+                   : FeedScenario() ? "Scenario: " + FeedScenarioName()
+                   : XPlaneOnRealTime() ? "No feed - Go Live or Play Scenario"
+                                        : "No feed - Play Scenario (Go Live needs X-Plane on the real date and time)";
     if (haveFrame) st += " - radar " + HhMm(sFrame.t);
     if (FeedLiveWarningsDown()) st += " - WARNINGS SOURCE UNREACHABLE (retrying)";
     else if (FeedLiveWarningsBackup()) st += " - warnings via backup source (IEM down)";

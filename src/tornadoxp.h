@@ -215,6 +215,7 @@ bool   FeedStartScenario(const std::string& dir);  // historical scenario: real 
 bool   FeedScenario();               // a historical scenario (or live mode) is playing
 bool   FeedStartLive(const std::string& dir);  // live mode: <plugin>/live/ kept up to date by the live feed helper
 bool   FeedLive();                   // live mode is on
+bool   XPlaneOnRealTime(double* offSec = nullptr);  // X-Plane on the real date and time (live mode needs it); off = sim - real
 std::string WarnNum(const FeedWarning& w);  // "#12", or "(backup)" (backup source numbers)
 const std::vector<FeedWarning>& FeedCancelledWarnings();  // scenario/live: cancelled early, until their planned end
 bool   FeedLiveWarningsDown();       // live: the warnings source cannot be reached (helper keeps retrying)

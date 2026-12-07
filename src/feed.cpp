@@ -78,14 +78,22 @@ bool sLiveWarnBackup = false;  // status.json warnings_source "backup": IEM down
 std::string sLiveWarnErr;  // status.json warnings_error: the warnings source is failing (kept until it works again)
 bool sClockWarned = false;
 
-// X-Plane's UTC time (date from the local date; the year is the scenario's: X-Plane has no year dataref)
-double SimUtc() {
+// X-Plane's UTC day of the year (0 = 1 January) and time of day: X-Plane gives the LOCAL date, and no year
+void SimDayZulu(int& day, double& z) {
     static XPLMDataRef zt = XPLMFindDataRef("sim/time/zulu_time_sec"), lt = XPLMFindDataRef("sim/time/local_time_sec"),
                        ld = XPLMFindDataRef("sim/time/local_date_days");
-    const double z = XPLMGetDataf(zt), l = XPLMGetDataf(lt);
-    int day = XPLMGetDatai(ld);  // 0 = 1 January
-    if (z - l < -43200) ++day;   // UTC is already the next day
+    z = XPLMGetDataf(zt);
+    const double l = XPLMGetDataf(lt);
+    day = XPLMGetDatai(ld);
+    if (z - l < -43200) ++day;  // UTC is already the next day
     else if (z - l > 43200) --day;
+}
+
+// X-Plane's UTC time (the year is the scenario's)
+double SimUtc() {
+    int day;
+    double z;
+    SimDayZulu(day, z);
     return sScenYear0 + day * 86400.0 + z;
 }
 
@@ -459,6 +467,28 @@ void ReadLiveStatus() {
     sLiveWarnBackup = bk;
 }
 }  // namespace
+
+// Is X-Plane on the real date and time? Live mode plays the live data on X-Plane's clock, so it needs X-Plane within
+// live.clock_tol_s of real time (X-Plane's "Always track real date and time", or the date and time set to now). X-Plane
+// has no year: the closest of last, this and next year counts (New Year's Eve).
+bool XPlaneOnRealTime(double* offSec) {
+    int day;
+    double z;
+    SimDayZulu(day, z);
+    const double real = WallNow();
+    static double sJan[3] = {};  // 1 January of last, this and next year (cached: this runs every frame)
+    if (!(sJan[1] <= real && real < sJan[2])) {
+        const int y = YearOf(real);
+        for (int k = 0; k < 3; ++k) sJan[k] = Jan1(y - 1 + k);
+    }
+    double off = 1e18;
+    for (int k = 0; k < 3; ++k) {
+        const double d = sJan[k] + day * 86400.0 + z - real;
+        if (std::fabs(d) < std::fabs(off)) off = d;
+    }
+    if (offSec) *offSec = off;
+    return std::fabs(off) <= Tune("live.clock_tol_s", 600);
+}
 
 bool FeedStartLive(const std::string& dir) {
     FeedStart();

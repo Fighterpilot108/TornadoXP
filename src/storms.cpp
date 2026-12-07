@@ -1040,6 +1040,17 @@ bool LiveModeStart(bool camera) {
         RadarWinShow();
         return false;
     }
+    // live mode plays the live data on X-Plane's clock: X-Plane must be on the real date and time (the Radar Station
+    // greys Go Live out and says so; this also covers the command, the Debug window and a spawn's live restart)
+    double off = 0;
+    if (!XPlaneOnRealTime(&off)) {
+        char b[240];
+        std::snprintf(b, sizeof b, "Feed: Go live blocked - X-Plane's date and time are %+.0f min from real time: switch X-Plane to "
+                      "the real date and time (Always track real date and time)", off / 60.0);
+        Log(b);
+        RadarWinShow();
+        return false;
+    }
     if (gState.feedMode) FeedModeStop();
     else if (PreviewActive()) PreviewStop();
     StormsClear();
