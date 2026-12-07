@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -73,7 +74,8 @@ std::vector<std::string> sMsgs;
 bool sRunning = false;
 double sQueuedT = -1;     // time of the last scan handed to the worker (-1 none)
 double sLastSim = 0;
-bool sWaitIndex = false;  // the last catch-up read nothing: no new job until the index changes
+bool sWaitIndex = false;  // the last catch-up read nothing: no new job until the index changes (live) or a retry
+float sWaitT = 0;         // scenario: seconds waited since then (retried after radar.retry_s, or at a time jump)
 std::string sStatus = "Radar off";
 int sActive = 0;
 
@@ -251,13 +253,16 @@ bool RadarStart(const std::string& scenarioDir, bool live) {
     std::string err;
     if (live) {
         // the index on disk may be a previous session's (another area, files about to be deleted): wait until the
-        // helper writes its own (it always rewrites it in its first round)
+        // helper writes its own (at once when it resumes the same area, else after its first catch-up). The helper
+        // is started just before this: an index written in the last few seconds is already its own.
+        if (!ec && fs::file_time_type::clock::now() - sIndexStamp < std::chrono::seconds(10)) sIndexStamp = {};
         sProd.reset();
         err = "waiting for the live feed helper";
     } else {
         sProd = LoadIndex(err);
     }
     sWaitIndex = false;
+    sWaitT = 0;
     sCatchFailed = false;
     if (!sProd && !live) {
         sStatus = "Radar: " + err + " in the scenario";
@@ -341,7 +346,21 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         if (sCatchFailed) {
             sCatchFailed = false;
             sWaitIndex = true;
-            Log("Radar: none of the catch-up scans could be read - waiting for a new radar index");
+            sWaitT = 0;
+            Log(sLive ? "Radar: none of the catch-up scans could be read - waiting for a new radar index"
+                      : "Radar: none of the catch-up scans could be read - trying again shortly");
+        }
+    }
+    if (sWaitIndex && !sLive) {
+        // a scenario's index never changes on its own: retry after a while (files may have been copied in since)
+        // or at once when the sim time jumps (other scans)
+        sWaitT += dt;
+        const bool jumped = sLastSim > 0 && (simT < sLastSim - 60 || simT > sLastSim + 1800);
+        if (jumped || sWaitT >= Tune("radar.retry_s", 30)) {
+            std::string err;
+            if (auto p = LoadIndex(err)) sProd = p;
+            sWaitIndex = false;
+            sQueuedT = -1;  // a reset catch-up
         }
     }
     if (sLive) {  // the live feed helper rewrote the index: new scans (and old ones pruned)

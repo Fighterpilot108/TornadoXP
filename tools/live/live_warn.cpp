@@ -217,6 +217,10 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
         err = "IEM warnings: not valid JSON";
         return false;
     }
+    if (st.backupMode) {  // back from the backup source
+        st.backupMode = false;
+        st.iemBack = end;
+    }
     std::vector<const JVal*> rows, far;  // far: outside the box - the Radar Station draws them, nothing else uses them
     JVal& feats = const_cast<JVal&>(j["features"]);
     for (JVal& f : feats.a) {
@@ -255,30 +259,17 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
         return pa["product_id"].str() < pb["product_id"].str();
     });
 
-    // back from the backup source: IEM's copy of a warning the backup had = the same warning (office + overlapping
-    // area, matched once per event, on its newest polygon) -> it keeps the backup number for the plugin
+    // back from the backup source: IEM's copy of a warning the backup had = the same warning (BackupLink: it keeps
+    // the backup number for the plugin); backup warnings IEM does not list yet stay in the file (`carried`). The
+    // backup events are kept for the session, so this runs in every round, not just the first one.
+    std::vector<const JVal*> carried;
     if (!st.backup.events.empty()) {
         std::map<std::string, const JVal*> newest;
         for (const JVal* fp : rows) {
             const JVal& p = (*fp)["properties"];
             newest[p["wfo"].str() + std::to_string(int(p["eventid"].num()))] = fp;  // rows are oldest first
         }
-        for (const auto& kv : newest) {
-            if (st.alias.count(kv.first)) continue;
-            const JVal& p = (*kv.second)["properties"];
-            const JVal& ring = (*kv.second)["geometry"]["coordinates"][size_t(0)][size_t(0)];
-            std::vector<BackupPt> r;
-            for (size_t k = 0; k + 1 < ring.size(); ++k) r.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
-            double iss = 0;
-            ParseIso(p["utc_issue"].str(), iss);
-            if (const int id = BackupMatch(st.backup, p["wfo"].str(), r, iss)) {
-                st.alias[kv.first] = id;
-                char b[128];
-                std::snprintf(b, sizeof b, "TOR %s #%d is the warning the backup source had as %d (same warning, not new)",
-                              p["wfo"].str().c_str(), int(p["eventid"].num()), id);
-                Log(b);
-            }
-        }
+        BackupLink(st, newest, end, carried);
     }
 
     const std::string tdir = (fs::u8path(out) / "warnings" / "nwstext").u8string();
@@ -346,6 +337,7 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
         outFeats.a.push_back(feat);
     }
     if (show) Progress(out, "", textTotal, textTotal);
+    for (const JVal* f : carried) outFeats.a.push_back(*f);  // already in the plugin's form (backup products)
     JVal gj = JObj();
     JSet(gj, "type", JStr("FeatureCollection"));
     JSet(gj, "live", JBool(true));

@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <set>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -131,6 +133,78 @@ double Km(double la1, double lo1, double la2, double lo2) {
     const double dn = (la2 - la1) * 111.2, de = (lo2 - lo1) * 111.2 * std::cos((la1 + la2) * 0.5 * kPiB / 180.0);
     return std::sqrt(dn * dn + de * de);
 }
+// The one "same warning" place rule (for one office): either polygon's mean point inside the other polygon, or the
+// mean points within 25 km. d: their distance (the nearest match wins). Used for an update of a backup event, for
+// a backup event continuing an IEM warning and for IEM's copy of a backup event.
+bool SamePlace(const std::vector<Pt>& ra, double laA, double loA, const std::vector<Pt>& rb, double laB, double loB,
+               double& d) {
+    d = Km(laA, loA, laB, loB);
+    return Inside(ra, laB, loB) || Inside(rb, laA, loA) || d < 25;
+}
+// the layer's Uid as part of a file name: NWS CAP ids ("urn:oid:2.49.0.1.840.0....") hold ':', not allowed on Windows
+std::string SafeId(const std::string& uid) {
+    std::string o = uid;
+    for (char& c : o)
+        if (!std::isalnum((unsigned char)c) && c != '.' && c != '_' && c != '-') c = '_';
+    return o;
+}
+// an event that ended early: a closing CAN product so the plugin ends it now. It is in force from now to the
+// planned end (the plugin picks the product in force; CAN = ended, drawn as cancelled).
+// (Before 2026-12-06 it began and ended now, so the previous product stayed in force until the planned end.)
+void CloseEvent(BackupEvent& e, double now) {
+    e.closed = true;
+    e.closedAt = now;
+    if (e.products.empty() || e.end <= now) return;  // expired on its own
+    const JVal feat = e.products.back();
+    JVal props = JObj();
+    for (const auto& kv : feat["properties"].o) {
+        if (kv.first == "status") JSet(props, "status", JStr("CAN"));
+        else if (kv.first == "polygon_end" || kv.first == "expire") JSet(props, kv.first, JStr(Iso(e.end)));
+        else if (kv.first == "polygon_begin") JSet(props, kv.first, JStr(Iso(now)));
+        else JSet(props, kv.first, kv.second);
+    }
+    JVal f2 = JObj();
+    JSet(f2, "type", JStr("Feature"));
+    JSet(f2, "geometry", feat["geometry"]);
+    JSet(f2, "properties", props);
+    e.products.push_back(f2);
+}
+// the number (plugin key) of the IEM warning in force that a new backup event continues: IEM went down while it
+// was in force, so the backup's copy of it is not a new warning. 0: none. issue: that warning's issue time.
+int ContinuesIem(const WarnState& st, const std::string& wfo, const std::vector<Pt>& ring, double la, double lo,
+                 double now, double& issue) {
+    std::map<std::string, const JVal*> newest;  // office + number -> newest product
+    for (const auto& kv : st.known) {
+        const JVal& p = kv.second["properties"];
+        if (p["wfo"].str() != wfo) continue;
+        const JVal*& c = newest[wfo + std::to_string(int(p["eventid"].num()))];
+        if (!c || (*c)["properties"]["utc_polygon_begin"].str() < p["utc_polygon_begin"].str()) c = &kv.second;
+    }
+    std::set<int> used;  // numbers the backup events of this office already have
+    for (const BackupEvent& e : st.backup.events)
+        if (e.wfo == wfo) used.insert(e.eventid);
+    double best = 1e9;
+    int num = 0;
+    for (const auto& kv : newest) {
+        const JVal& p = (*kv.second)["properties"];
+        const std::string status = p["status"].str();
+        double pe = 0;
+        if (status == "CAN" || status == "EXP" || !ParseIso(p["utc_polygon_end"].str(), pe) || pe <= now) continue;
+        auto al = st.alias.find(kv.first);
+        const int key = al != st.alias.end() ? al->second : int(p["eventid"].num());
+        if (used.count(key)) continue;
+        const std::vector<Pt> r = Ring((*kv.second)["geometry"]);
+        if (r.size() < 3) continue;
+        double ila, ilo, d;
+        Mean(r, ila, ilo);
+        if (SamePlace(r, ila, ilo, ring, la, lo, d) && d < best) {
+            best = d, num = key;
+            issue = 0;
+            ParseIso(p["utc_issue"].str(), issue);
+        }
+    }
+    return num;
+}
 // storm location estimate: on the line through the polygon's mean point along the motion, a fraction
 // backup.upstream (0.15) of the polygon's length from its upstream end
 void StormPoint(const std::vector<Pt>& r, double towardDeg, double& la, double& lo) {
@@ -242,18 +316,64 @@ std::string ProductText(const std::string& wfo, const std::string& office, const
 }
 }  // namespace
 
-int BackupMatch(const BackupState& b, const std::string& wfo, const std::vector<BackupPt>& ring, double issue) {
-    if (ring.size() < 3) return 0;
-    double la, lo;
-    Mean(ring, la, lo);
-    double best = 1e9;
-    int id = 0;
-    for (const BackupEvent& e : b.events) {
-        if (e.wfo != wfo || e.products.empty() || e.ring.size() < 3 || e.end <= issue) continue;
-        const double d = Km(la, lo, e.lat, e.lon);  // same rule as an update of a backup event (see below)
-        if ((Inside(e.ring, la, lo) || Inside(ring, e.lat, e.lon) || d < 25) && d < best) best = d, id = e.eventid;
+void BackupLink(WarnState& st, const std::map<std::string, const JVal*>& newest, double now,
+                std::vector<const JVal*>& carried) {
+    BackupState& b = st.backup;
+    std::set<int> taken;  // backup numbers already continued by an IEM event
+    for (const auto& kv : st.alias) taken.insert(kv.second);
+    struct Cand {
+        double d;
+        std::string key;
+        int id;
+    };
+    std::vector<Cand> cs;
+    for (const auto& kv : newest) {
+        if (st.alias.count(kv.first)) continue;
+        const JVal& p = (*kv.second)["properties"];
+        const std::vector<Pt> r = Ring((*kv.second)["geometry"]);
+        if (r.size() < 3) continue;
+        double la, lo, iss = 0, iend = 0;
+        Mean(r, la, lo);
+        ParseIso(p["utc_issue"].str(), iss);
+        if (!ParseIso(p["utc_polygon_end"].str(), iend)) ParseIso(p["utc_expire"].str(), iend);
+        for (const BackupEvent& e : b.events) {
+            // events with an IEM number continue that IEM event already (same key, no link needed)
+            if (e.wfo != p["wfo"].str() || e.eventid < kBackupBase || taken.count(e.eventid) || e.products.empty() ||
+                e.ring.size() < 3)
+                continue;
+            const double eEnd = e.closed ? std::min(e.end, e.closedAt) : e.end;
+            if (eEnd <= iss || (iend > 0 && e.issue >= iend)) continue;  // their times must overlap
+            double d;
+            if (SamePlace(e.ring, e.lat, e.lon, r, la, lo, d)) cs.push_back({d, kv.first, e.eventid});
+        }
     }
-    return id;
+    std::stable_sort(cs.begin(), cs.end(), [](const Cand& x, const Cand& y) { return x.d < y.d; });
+    for (const Cand& c : cs) {  // nearest first; each backup event continues at most one IEM event
+        if (st.alias.count(c.key) || taken.count(c.id)) continue;
+        st.alias[c.key] = c.id;
+        taken.insert(c.id);
+        Log("TOR " + c.key + " (IEM) is the warning the backup source had as " + std::to_string(c.id) +
+            " (same warning, not new)");
+    }
+
+    // backup events IEM does not list (yet): kept in events.geojson; still unlisted after the grace period (IEM may
+    // be catching up after its outage) = ended
+    std::set<std::string> listed;  // office + key number of IEM's events
+    for (const auto& kv : newest) {
+        const JVal& p = (*kv.second)["properties"];
+        auto al = st.alias.find(kv.first);
+        listed.insert(p["wfo"].str() + "#" + std::to_string(al != st.alias.end() ? al->second : int(p["eventid"].num())));
+    }
+    for (BackupEvent& e : b.events) {
+        if (!e.inBox || e.products.empty() || e.end <= now - 3 * 3600.0 ||
+            listed.count(e.wfo + "#" + std::to_string(e.eventid)))
+            continue;
+        if (!e.closed && now - st.iemBack > 900) {
+            CloseEvent(e, now);
+            if (e.end > now) Log("TOR " + e.wfo + " (backup " + std::to_string(e.eventid) + ") not listed by IEM: ended");
+        }
+        for (const JVal& f : e.products) carried.push_back(&f);
+    }
 }
 
 bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err) {
@@ -323,14 +443,22 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
                         return g["properties"]["Uid"].str() == e.uid;
                     }))
                     continue;  // other office, finished, or its own product is still listed (a separate warning)
-                const double d = Km(la, lo, e.lat, e.lon);
-                if ((Inside(e.ring, la, lo) || Inside(ring, e.lat, e.lon) || d < 25) && d < best) best = d, ev = int(k);
+                double d;
+                if (SamePlace(e.ring, e.lat, e.lon, ring, la, lo, d) && d < best) best = d, ev = int(k);
             }
             if (ev < 0) {
                 BackupEvent e;
                 e.wfo = wfo;
-                e.eventid = kBackupBase + (++b.counter);
                 e.issue = start;
+                // a warning IEM had in force when it went down: keep its number (the plugin's key), not a new warning
+                double iss = 0;
+                if (const int num = ContinuesIem(st, wfo, ring, la, lo, now, iss)) {
+                    e.eventid = num;
+                    e.continues = true;
+                    if (iss > 0) e.issue = iss;
+                } else {
+                    e.eventid = kBackupBase + (++b.counter);  // never reset: numbers are not given out twice
+                }
                 b.events.push_back(e);
                 ev = int(b.events.size()) - 1;
             }
@@ -338,7 +466,12 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
         }
         BackupEvent& e = b.events[size_t(ev)];
         e.missing = 0;
-        e.closed = false;  // listed again after a gap
+        if (e.closed) {  // listed again after a gap: take back the closing CAN product, it is in force again
+            if (!e.products.empty() && std::as_const(e.products.back())["properties"]["status"].str() == "CAN") e.products.pop_back();
+            e.closed = false;
+            e.closedAt = 0;
+            if (inBox) Log("TOR " + wfo + " (backup " + std::to_string(e.eventid) + ") listed again: still in force");
+        }
         const bool fresh = e.uid != uid;
         e.uid = uid;
         e.lat = la, e.lon = lo;
@@ -360,7 +493,7 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
         if (!fresh) continue;
 
         // a new product of this event: text, tags, motion
-        const std::string pid = "BACKUP-" + uid;
+        const std::string pid = "BACKUP-" + SafeId(uid);
         const std::string text = ProductText(wfo, office, desc, p["Instruction"].str(), p["Summary"].str(),
                                              p["Affected"].str());
         {  // always written: an event may move into the box later
@@ -401,7 +534,7 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
         JSet(props, "eventid", JNum(e.eventid));
         JSet(props, "phenomena", JStr("TO"));
         JSet(props, "significance", JStr("W"));
-        JSet(props, "status", JStr(e.products.empty() ? "NEW" : "CON"));
+        JSet(props, "status", JStr(e.products.empty() && !e.continues ? "NEW" : "CON"));
         JSet(props, "product_id", JStr(pid));
         JSet(props, "issue", JStr(Iso(e.issue)));
         JSet(props, "expire", JStr(Iso(end)));
@@ -423,32 +556,17 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
         if (inBox) {
             char lb[96];
             std::snprintf(lb, sizeof lb, "TOR %s (backup %d) %s ", wfo.c_str(), e.eventid,
-                          e.products.size() == 1 ? "NEW" : "CON");
+                          e.products.size() == 1 && !e.continues ? "NEW" : e.continues && e.products.size() == 1 ? "CON (continues IEM's)" : "CON");
             Log(lb + IemLocations(p["Affected"].str()) + (toward < 0 ? " (no motion in text)" : ""));
         }
     }
-    // events no longer listed: cancelled (or expired) - a closing CAN product so the plugin ends them now. It is in
-    // force from now to the planned end (the plugin picks the product in force; CAN = ended, drawn as cancelled).
-    // (Before 2026-12-06 it began and ended now, so the previous product stayed in force until the planned end.)
+    // events no longer listed: cancelled (or expired) - a closing CAN product so the plugin ends them now
     for (BackupEvent& e : b.events) {
         if (e.closed || seen.count(e.uid)) continue;
         if (++e.missing < 2) continue;  // gone for two rounds in a row (the layer may skip one while it updates)
-        e.closed = true;
-        if (e.products.empty() || e.end <= now) continue;  // expired on its own
-        JVal feat = e.products.back();
-        JVal props = JObj();
-        for (const auto& kv : feat["properties"].o) {
-            if (kv.first == "status") JSet(props, "status", JStr("CAN"));
-            else if (kv.first == "polygon_end" || kv.first == "expire") JSet(props, kv.first, JStr(Iso(e.end)));
-            else if (kv.first == "polygon_begin") JSet(props, kv.first, JStr(Iso(now)));
-            else JSet(props, kv.first, kv.second);
-        }
-        JVal f2 = JObj();
-        JSet(f2, "type", JStr("Feature"));
-        JSet(f2, "geometry", feat["geometry"]);
-        JSet(f2, "properties", props);
-        e.products.push_back(f2);
-        if (e.inBox) Log("TOR " + e.wfo + " (backup " + std::to_string(e.eventid) + ") left the list: ended");
+        const bool early = !e.products.empty() && e.end > now;
+        CloseEvent(e, now);
+        if (e.inBox && early) Log("TOR " + e.wfo + " (backup " + std::to_string(e.eventid) + ") left the list: ended");
     }
     std::vector<const JVal*> farP;
     for (const JVal& r : far) farP.push_back(&r);
@@ -477,6 +595,7 @@ bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, s
     int active = 0;
     for (const BackupEvent& e : b.events) active += e.inBox && !e.closed && e.end > now;
     st.active = active;
+    st.backupMode = true;
     return true;
 }
 

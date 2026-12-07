@@ -187,7 +187,21 @@ void RadarResume(const std::string& out, const Box& box, RadarState& st) {
         }
         st.prod.push_back(rp);
     }
-    st.dirty = true;  // rewrite index.json in the first round: the plugin waits for a fresh one at start
+    // the plugin waits for a fresh index.json at start: write the kept scans now (older than keepH left out, as
+    // RadarStep prunes them), so the radar shows at once even when the first S3 listing fails
+    const double cutOld = NowUnix() - st.keepH * 3600.0;
+    for (RadarProd& p : st.prod) {
+        std::vector<RadarFrame> keep;
+        for (const RadarFrame& f : p.frames) {
+            double t;
+            if (ParseIso(f.t, t) && t < cutOld) RemoveQuiet(rdir / fs::u8path(f.file));
+            else keep.push_back(f);
+        }
+        p.frames.swap(keep);
+    }
+    std::string werr;
+    if (WriteIndex(out, box, st, werr)) st.dirty = false;
+    else st.dirty = true, Log("radar/index.json: " + werr);  // again in the first round
     Log("resuming the live folder (same box): " + std::to_string(RadarScans(st)) + " reflectivity scans kept");
 }
 

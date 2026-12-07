@@ -1275,7 +1275,7 @@ void Draw(XPLMWindowID win, void*) {
             DrawStr(l, t, {kRightX + 18, kListY + 27 + i * 22, Fit(label, kRightW - 36), w->key == sSel ? th.selText : th.wellText});
         }
         if (warns.empty())
-            DrawStr(l, t, {kRightX + 18, kListY + 27, Fit(FeedLiveWarningsDown() ? "Warnings source unreachable - retrying every minute" : "None", kW - kRightX - 40), th.note});
+            DrawStr(l, t, {kRightX + 18, kListY + 27, Fit(FeedLiveWarningsDown() ? "Warnings source unreachable - retrying (every 2-10 min)" : "None", kW - kRightX - 40), th.note});
         if (int(warns.size()) > kMaxRows) DrawStr(l, t, {kRightX + 12, kListY + 30 + kMaxRows * 22 + 6, "+" + std::to_string(warns.size() - kMaxRows) + " more", th.note});
         // radio
         const int listH = std::max(1, rows) * 22 + 8;

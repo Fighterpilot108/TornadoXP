@@ -79,13 +79,17 @@ struct BackupPt { double lat, lon; };
 constexpr int kBackupBase = 90000;  // backup event numbers are kBackupBase + n (the plugin shows "(backup)")
 struct BackupEvent {
     std::string wfo, uid;         // office; the layer's id of the newest product
-    int eventid = 0;
+    int eventid = 0;              // kBackupBase + n, or the number (key) of the IEM warning it continues
+    bool continues = false;       // continues an IEM warning: its first product is CON, not NEW
     double issue = 0, end = 0, lat = 0, lon = 0;
     std::vector<BackupPt> ring;
     bool inBox = false, closed = false;
+    double closedAt = 0;          // when it was closed (left the list, or IEM never listed it)
     int missing = 0;              // rounds in a row not listed
     std::vector<JVal> products;   // events.geojson features
 };
+// Kept for the whole session (not cleared when IEM answers again): IEM's copies are linked to the backup events
+// over several rounds, and the numbers kBackupBase + n are never given out twice.
 struct BackupState {
     std::vector<BackupEvent> events;
     std::map<std::string, int> byUid;  // product id -> event index
@@ -101,15 +105,20 @@ struct WarnState {
     // of a warning the backup source had keeps the backup's number as "alias_eventid" (the plugin's key), so it is
     // not a second, new warning. Kept for the session.
     std::map<std::string, int> alias;
+    bool backupMode = false;  // the last events.geojson came from the backup source
+    double iemBack = 0;       // when IEM answered again after the backup (unlinked backup warnings close later)
     std::string lastJson;                                    // last events.geojson written
     int active = 0;                                          // tor_active for status.json
 };
 bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err);
 // the same files from the backup source (Esri), while IEM cannot be reached
 bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err);
-// the backup event (its number, 0 if none) a warning of this office and polygon (outer ring) is the same as
-// (issue: the IEM warning's issue time; a backup event that ended before it is a different warning)
-int BackupMatch(const BackupState& b, const std::string& wfo, const std::vector<BackupPt>& ring, double issue);
+// IEM is back: link IEM's events (newest product each, key office + number "GSP16") to the backup events they
+// continue (st.alias; one to one, nearest first, same office and place, overlapping times). Then the backup events
+// IEM does not list (yet) are carried on in events.geojson (products added to `carried`); after a grace period
+// still unlisted ones get a closing CAN product. now: the feed's time.
+void BackupLink(WarnState& st, const std::map<std::string, const JVal*>& newest, double now,
+                std::vector<const JVal*>& carried);
 void WriteFarWarnings(const std::string& out, const std::vector<const JVal*>& far, double now);
 // text tags, as radarscen.py segment_for + tags_from (exposed for the T1 test)
 std::string SegmentFor(const std::string& text, const std::string& wfo, int eventid);

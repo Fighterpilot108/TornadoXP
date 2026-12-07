@@ -142,6 +142,7 @@ int TestAlias(const std::string& events, const std::string& nowIso, const std::s
     fs::create_directories(fs::u8path(out) / "warnings" / "nwstext", ec);
     LogInit((fs::u8path(out) / "livefeed.log").u8string());
     WarnState ws;
+    ws.backupMode = true;  // this IEM round is the first after the backup
     double la = 0, lo = 0;
     for (const JVal& f : ev["features"].a) {
         const JVal& p = f["properties"];
@@ -290,8 +291,7 @@ int Run(const Args& a) {
                     if (warnBackup || iemFails) Log("warnings: IEM answers again - back to the main source");
                     warnBackup = false;
                     iemFails = 0;
-                    nextIem = 0;
-                    ws.backup = BackupState{};
+                    nextIem = 0;  // ws.backup is kept: IEM's copies are linked to it over several rounds
                 } else {
                     warnErr = errs.back();
                     errs.pop_back();  // logged here with the back-off (not again as "ERROR", e.g. when the backup works)
