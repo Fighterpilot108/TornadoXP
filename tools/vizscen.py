@@ -126,7 +126,7 @@ def main():
     sc = radarscen.SCENARIOS.get(a.name)
     if not sc:
         raise SystemExit('unknown scenario %s (radarscen.py --list)' % a.name)
-    sdir = os.path.join(ROOT, 'scenarios', a.name)
+    sdir = os.path.join(ROOT, 'scenarios_full', a.name)  # full-resolution radar (the sim runs the baked copy)
     out = a.out or os.path.join(ROOT, 'viz', a.name)
     icao, alat, alon = sc['airport']
     if a.lat is not None:

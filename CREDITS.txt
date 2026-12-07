@@ -25,6 +25,9 @@ Data
   in that file are placed by TornadoXP in towns found in X-Plane's Global Scenery street network.
 - Tornado outlooks: NOAA Storm Prediction Center, via the Iowa Environmental Mesonet.
 - Reported tornadoes in the scenarios: NWS local storm reports, via the Iowa Environmental Mesonet.
+- Tornado damage paths in the scenarios (and the Historical brain mode): NWS Damage Assessment Toolkit, post-event
+  damage surveys (preliminary data; official statistics are in NCEI Storm Data). Read once when a scenario is built,
+  never by the plugin.
 - Airports (scenario start airports and Spawn at airport, map/airports.txt): X-Plane's airport data (apt.dat) by
   Laminar Research and the X-Plane Scenery Gateway community, published under the GNU General Public License.
 - County lines and town names: US Census Bureau (public domain).

@@ -122,7 +122,8 @@ std::string FinderParams::Describe() const {
     return b;
 }
 
-std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, double acLon) {
+// Every core of a scan, measured and classified, in the order found, before the aircraft range and the merge.
+std::vector<Cell> FindCores(const Scan& s, const FinderParams& p) {
     std::vector<Cell> out;
     if (!s.refl) return out;
     const Frame& f = *s.refl;
@@ -140,7 +141,6 @@ std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, 
     int stamp = 0;
     std::vector<Pix> areas = Components(f, dbz, all, p.cellDbz, minPx, mark, stamp), cores;
     for (const Pix& a : areas) Split(f, dbz, a, p.cellDbz, p, minPx, mark, stamp, cores);
-    const double rangeKm = p.trackRangeNm * 1.852;
     for (const Pix& core : cores) {
         Cell c;
         double w = 0, la = 0, lo = 0;
@@ -170,7 +170,6 @@ std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, 
         }
         c.lat = la / w;
         c.lon = lo / w;
-        if (DistKm(acLat, acLon, c.lat, c.lon) > rangeKm) continue;
         c.areaKm2 = float(core.size() * pxKm2);
         c.convFrac = flagged ? float(conv) / flagged : 1.0f;  // no precip type data: do not block
         // rotation: strongest positive shear within rotSearchKm of the core's footprint, over >= 30 dBZ echo
@@ -203,6 +202,16 @@ std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, 
                    (c.maxDbz >= p.strongDbz || c.meshMm >= p.hailMm || c.rot >= p.rotation);
         out.push_back(c);
     }
+    return out;
+}
+
+// The cores within the aircraft's tracking range, merged into storms (a baked scenario stores the cores and does
+// only this step in the sim, so it finds exactly what the live finder finds).
+std::vector<Cell> MergeCells(const std::vector<Cell>& cores, const FinderParams& p, double acLat, double acLon) {
+    const double rangeKm = p.trackRangeNm * 1.852;
+    std::vector<Cell> out;
+    for (const Cell& c : cores)
+        if (DistKm(acLat, acLon, c.lat, c.lon) <= rangeKm) out.push_back(c);
     // merge cores closer than mergeKm: the strongest (rotation, then reflectivity) keeps its position
     std::sort(out.begin(), out.end(), [](const Cell& a, const Cell& b) {
         return a.maxDbz + 2.0f * a.rot > b.maxDbz + 2.0f * b.rot;
@@ -232,6 +241,10 @@ std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, 
         host->severe = host->severe || c.severe;
     }
     return merged;
+}
+
+std::vector<Cell> FindCells(const Scan& s, const FinderParams& p, double acLat, double acLon) {
+    return MergeCells(FindCores(s, p), p, acLat, acLon);
 }
 
 double Track::DirFrom() const {

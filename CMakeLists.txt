@@ -77,7 +77,7 @@ else()
 endif()
 
 # Offline radar tool (no X-Plane SDK): crops MRMS scans into scenario frames; later the storm finder report.
-add_executable(tornadoxp_radar src/radar_cli.cpp src/radar_report.cpp src/radar.cpp src/stormfind.cpp)
+add_executable(tornadoxp_radar src/radar_cli.cpp src/radar_report.cpp src/radar_bake.cpp src/radar.cpp src/stormfind.cpp)
 target_include_directories(tornadoxp_radar PRIVATE src third_party/stb)
 set_target_properties(tornadoxp_radar PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools$<0:>")

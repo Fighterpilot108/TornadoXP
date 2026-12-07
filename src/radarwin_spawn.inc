@@ -31,6 +31,25 @@ void LoadAirports() {
     Log("Radar Station: " + std::to_string(sAirports.size()) + " airports for Spawn at airport");
 }
 
+// the Radar scope's airports over 5,000 ft (marks, then their codes): a dot at 250 NM, the mark at 100 NM, the mark
+// and its code at 50 / 25 NM
+void DrawBigAirports(const View& v, bool labels) {
+    LoadAirports();
+    const int r = gSettings.rangeIdx;
+    if (labels && r > 1) return;
+    std::vector<std::array<int, 4>> boxes;
+    if (labels)
+        for (const TextItem& it : sScopeTexts) boxes.push_back({it.x, it.y, it.x + TextW(it.s), it.y + FontH()});
+    for (const MapAp& a : sAirports) {
+        if (a.ft <= kBigRunwayFt) continue;
+        const double x = v.X(a.lon), y = v.Y(a.lat);
+        if (x < -10 || y < -10 || x > kScope + 10 || y > kScope + 10) continue;
+        if (!labels) AirportMark(sScopeSurf, x, y, RunwayHdg(a.e1), r >= 3 ? 0 : 1);
+        else if (PlaceLabel(boxes, int(x) + 8, int(y) - FontH() / 2 - 1, a.id, kScope, kScope, 26))
+            sScopeTexts.push_back({int(x) + 8, int(y) - FontH() / 2 - 1, a.id, kAirportText});
+    }
+}
+
 struct SpawnPick {
     bool on = false;
     double lat = 0, lon = 0;     // the spot right-clicked

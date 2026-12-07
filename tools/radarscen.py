@@ -11,7 +11,8 @@ Everything is cached in <project>/scenario_cache/, so a re-run downloads nothing
 Each radar scan is cropped to the scenario box by build/tools/tornadoxp_radar.exe and stored as a small
 8-bit PNG frame (value = byte * scale + offset, byte 0 = nothing; see radar/index.json).
 
-Output: <project>/scenarios/<name>/
+Output: <project>/scenarios_full/<name>/ (the full scenario, dev only; tools/scen_ship.py makes the small one that
+ships in <project>/scenarios/<name>/)
   radar/index.json, radar/<product>/<YYYYMMDD-HHMMSS>.png, radar/looks/*.png (quicklooks every 30 min)
   warnings/events.geojson (every warning product: polygon, status, times, tags, storm motion), warnings/nwstext/
   summary.txt
@@ -34,7 +35,7 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, 'build', 'tools', 'tornadoxp_radar.exe')
 CACHE = os.path.join(ROOT, 'scenario_cache')
-OUT = os.path.join(ROOT, 'scenarios')
+OUT = os.path.join(ROOT, 'scenarios_full')
 UA = {'User-Agent': 'TornadoXP-scenario-tool (offline replay builder)'}
 
 S3 = 'https://noaa-mrms-pds.s3.amazonaws.com'
@@ -380,6 +381,7 @@ def main():
     index = radar(sc, out)
     made = looks(sc, out, index, gj)
     summary(sc, out, index, gj, made)
+    print('next: python tools/scen_ship.py %s  (start airports, damage paths, bake into scenarios/)' % a.name)
 
 
 if __name__ == '__main__':

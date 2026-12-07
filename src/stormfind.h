@@ -77,7 +77,11 @@ struct Cell {
     bool nearSevere = false, severe = false;
 };
 
+// FindCells = MergeCells(FindCores(...)): the cores within trackRangeNm of the aircraft, merged into storms.
+// A baked scenario stores FindCores' output and runs only MergeCells in the sim.
 std::vector<Cell> FindCells(const Scan& scan, const FinderParams& p, double acLat, double acLon);
+std::vector<Cell> FindCores(const Scan& scan, const FinderParams& p);
+std::vector<Cell> MergeCells(const std::vector<Cell>& cores, const FinderParams& p, double acLat, double acLon);
 
 struct TrackPoint { double t, lat, lon; };
 

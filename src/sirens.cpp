@@ -41,7 +41,7 @@ constexpr int kMaxCh = 12;
 
 struct Siren {
     float lat, lon;
-    bool osm;
+    char src;  // o OpenStreetMap, x generated from X-Plane's streets, a airport (runway over 5,000 ft)
 };
 std::vector<Siren> sSirens;
 std::unordered_map<long long, std::vector<int>> sGrid;  // 0.25 deg cells
@@ -75,7 +75,7 @@ XPLMDataRef sPaused = nullptr;
 std::string sDesc = "Sirens: not loaded yet";
 int sCovered = 0;
 double sNearestM = -1;     // camera to the nearest siren (horizontal), -1 none within siren.load_mi
-bool sNearestOsm = false;
+char sNearestSrc = 'x';
 
 long long Cell(double lat, double lon) {
     return (long long)std::floor((lat + 90) * 4) * 10000LL + (long long)std::floor((lon + 180) * 4);
@@ -91,15 +91,16 @@ bool EnsureLoaded() {
         return false;
     }
     std::string line;
-    int nOsm = 0;
+    int nOsm = 0, nAirport = 0;
     while (std::getline(f, line)) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream ss(line);
         Siren s{};
         std::string src;
         if (!(ss >> s.lat >> s.lon >> src)) continue;
-        s.osm = src == "o";
-        nOsm += s.osm;
+        s.src = src.empty() ? 'x' : src[0];
+        nOsm += s.src == 'o';
+        nAirport += s.src == 'a';
         sGrid[Cell(s.lat, s.lon)].push_back(int(sSirens.size()));
         sSirens.push_back(s);
     }
@@ -111,8 +112,8 @@ bool EnsureLoaded() {
     sCycleS = double(sPcm.size()) / sFs;
     sLoaded = true;
     char b[160];
-    std::snprintf(b, sizeof b, "Sirens: %d loaded (%d OpenStreetMap, %d generated), %.1f s cycle", int(sSirens.size()),
-                  nOsm, int(sSirens.size()) - nOsm, sCycleS);
+    std::snprintf(b, sizeof b, "Sirens: %d loaded (%d OpenStreetMap, %d generated, %d airports), %.1f s cycle", int(sSirens.size()),
+                  nOsm, int(sSirens.size()) - nOsm - nAirport, nAirport, sCycleS);
     Log(b);
     return true;
 }
@@ -170,7 +171,7 @@ void Scan(const XPLMCameraPosition_t& cam) {
                 seen[i] = true;
                 if (sNearestM < 0 || dh < sNearestM) {
                     sNearestM = dh;
-                    sNearestOsm = s.osm;
+                    sNearestSrc = s.src;
                 }
                 SirenState& st = sNear[i];
                 st.x = x;
@@ -327,7 +328,7 @@ void SirensUpdate(float dt) {
     char b[200];
     char nb[64];
     if (sNearestM < 0) std::snprintf(nb, sizeof nb, "none within %.0f mi", Tune("siren.load_mi", 20));
-    else std::snprintf(nb, sizeof nb, "%.2f mi (%s)", sNearestM / kMile, sNearestOsm ? "OSM" : "generated");
+    else std::snprintf(nb, sizeof nb, "%.2f mi (%s)", sNearestM / kMile, sNearestSrc == 'o' ? "OSM" : sNearestSrc == 'a' ? "airport" : "generated");
     std::snprintf(b, sizeof b, "Sirens: nearest %s; %d within %.0f mi, %d on, %d sounding, %d heard%s", nb,
                   int(sNear.size()), Tune("siren.load_mi", 20), sCovered, sounding, playing, sPreview ? " (preview)" : "");
     sDesc = b;

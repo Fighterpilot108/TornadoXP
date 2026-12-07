@@ -8,6 +8,9 @@
 //   report <scenario dir> <aircraft lat> <aircraft lon> [key=value ...]
 //        runs the storm finder and tracker over every scan, matches the warnings, writes report.txt,
 //        report_tracks.csv and radar/looks_storms/ (stormfind.h FinderParams keys tune it)
+//   bake <full scenario dir> <out scenario dir> [--every N] [--shrink F] [key=value ...]
+//        the small scenario that ships: storm finder cells for every scan (radar/cells.json) + a reduced
+//        reflectivity loop for the radar pictures (see radar_bake.cpp)
 // Used by tools/radarscen.py. Phase 3b adds the storm finder report (docs/PLAN_radar_scenario.md).
 #include "radar.h"
 
@@ -23,6 +26,7 @@
 using namespace tx::radar;
 
 int ReportMain(int argc, char** argv);  // radar_report.cpp
+int BakeMain(int argc, char** argv);    // radar_bake.cpp
 
 static int Crop(int argc, char** argv) {
     if (argc != 9) {
@@ -162,6 +166,7 @@ int main(int argc, char** argv) {
     if (cmd == "crop") return Crop(argc, argv);
     if (cmd == "look") return Look(argc, argv);
     if (cmd == "report") return ReportMain(argc, argv);
-    std::fprintf(stderr, "tornadoxp_radar: commands: crop, look (see the top of src/radar_cli.cpp)\n");
+    if (cmd == "bake") return BakeMain(argc, argv);
+    std::fprintf(stderr, "tornadoxp_radar: commands: crop, look, report, bake (see the top of src/radar_cli.cpp)\n");
     return 2;
 }

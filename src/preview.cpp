@@ -265,6 +265,25 @@ static float StepHeading(float sent, float want, bool initial) {
 // regenerate command is never used. The preview (a Debug tool) keeps both for its big jumps and turns.
 static bool sWxFirst = true;  // the next send is the first of this session
 static void WxEnd() {
+    // Scenario / live start (2026-12-07): an immediate first send right after Play Scenario's new flight raced
+    // X-Plane's own real-weather load (it re-fetched and re-read its weather files just after) and X-Plane went on
+    // drawing its real-weather clouds - a high deck, no tower, the wall cloud hanging far below - although its
+    // weather data held our storms. A regenerate a few minutes later drew them. So the first send of a feed session
+    // goes in without "apply now", and one regenerate follows after wx.start_regen_s, once X-Plane holds the storms
+    // (still a single freeze at the start). wx.start_regen 0: the old immediate first send.
+    if (sWxInitial && sWxFirst && gState.feedMode && Tune("wx.start_regen", 1) > 0.5f) {
+        WxFlush(0);
+        sRegenIn = Tune("wx.start_regen_s", 20);
+        char b[140];
+        std::snprintf(b, sizeof b, "Storm sky: first send of the session; regenerating X-Plane's weather in %.0f s so it draws the storms",
+                      sRegenIn);
+        Log(b);
+        sWxFirst = false;
+        sWxInitial = false;
+        sWxActive = true;
+        sWxMoveT = 0;
+        return;
+    }
     const bool now = sWxInitial && (sWxFirst || !gState.feedMode || Tune("wx.mid_immediate", 0) > 0.5f);
     WxFlush(now ? 1 : 0);
     if (now) {
@@ -331,7 +350,8 @@ static void WxApplyFeed() {
     double aLat, aLon, aElev;
     AircraftGeo(aLat, aLon, aElev);
     std::vector<Storm*> order;
-    for (Storm& s : storms) order.push_back(&s);
+    for (Storm& s : storms)
+        if (!s.noCloud) order.push_back(&s);  // (historical: a storm made for a path next to another storm has no cloud)
     // Who gets the full cells first: storms with a tornado warning or a tornado down, then the focused storm
     // (the camera's), then the rest by distance from the aircraft (2026-12-03: a warned storm 137 km out had
     // ~25 nearer storms ahead of it and got only a one-report mini cell)

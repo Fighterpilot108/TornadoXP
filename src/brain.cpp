@@ -40,7 +40,7 @@ int ProbIndex(float p) {
 }  // namespace
 
 const char* BrainModeName(int mode) {
-    return mode == kBrainMax ? "max" : mode == kBrainBoosted ? "boosted" : "realistic";
+    return mode == kBrainHistorical ? "historical" : mode == kBrainMax ? "max" : mode == kBrainBoosted ? "boosted" : "realistic";
 }
 
 bool BrainTagged(const std::string& tornadoTag, const std::string& damageTag, bool pds, bool emergency) {

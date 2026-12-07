@@ -22,6 +22,9 @@ struct MapAp {
 };
 struct ScenReport { double t = 0, lat = 0, lon = 0; std::string where; };
 struct ScenWarn { std::string ev, st; double b = 0, e = 0; bool hot = false; std::vector<LatLon> poly; };
+// a surveyed damage path (damage.json, tools/dat_tracks.py): drawn as far as the tornado had got at the preview time
+struct ScenPathPt { double lat = 0, lon = 0, km = 0; int ef = 0; };  // km: along the path; ef: of the piece to the next
+struct ScenDamage { std::string id; int rating = 0; double b = 0, e = 0, widthYd = 0; std::vector<ScenPathPt> pts; };
 struct Scen {
     std::string name, label, title, airport;
     double start = 0, end = 0;
@@ -29,6 +32,7 @@ struct Scen {
     std::vector<MapAp> all;
     std::vector<ScenReport> reports;
     std::vector<ScenWarn> warns;
+    std::vector<ScenDamage> damage;
     std::vector<std::pair<double, std::string>> frames;  // reflectivity: time, file (under radar/)
     RadarReflInfo grid;                                   // grid + encoding (path unused)
     bool full = false;                                    // warnings + frames loaded
@@ -144,6 +148,20 @@ void LoadScenFull(Scen& s) {
             const JVal& ring = g["type"].str() == "Polygon" ? g["coordinates"][size_t(0)] : g["coordinates"][size_t(0)][size_t(0)];
             for (size_t k = 0; k + 1 < ring.size(); ++k) w.poly.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
             if (w.poly.size() >= 3) s.warns.push_back(std::move(w));
+        }
+    JVal dj;
+    if (JParser(ReadAll(dir / "damage.json")).Parse(dj))
+        for (const JVal& k : dj["tracks"].a) {
+            ScenDamage d;
+            d.id = k["id"].str(), d.rating = int(k["rating"].num()), d.widthYd = k["width_yd"].num();
+            d.b = IsoT(k["start"].str()), d.e = IsoT(k["end"].str());
+            for (const JVal& q : k["path"].a) {
+                ScenPathPt pt;
+                pt.lat = q[size_t(0)].num(), pt.lon = q[size_t(1)].num(), pt.ef = int(q[size_t(2)].num());
+                if (!d.pts.empty()) pt.km = d.pts.back().km + DistKm(d.pts.back().lat, d.pts.back().lon, pt.lat, pt.lon);
+                d.pts.push_back(pt);
+            }
+            if (d.pts.size() >= 2 && d.e > d.b) s.damage.push_back(std::move(d));
         }
     // the slider runs over the scans inside the scenario window
     std::vector<std::pair<double, std::string>> in;
@@ -338,8 +356,8 @@ void BuildScenTab() {
     char facts[160];
     std::set<std::string> evs;
     for (const ScenWarn& w : sc->warns) evs.insert(w.ev);
-    std::snprintf(facts, sizeof facts, "%s to %s - %zu tornado warnings, %zu reported tornadoes", HhMm(sc->start).c_str(),
-                  HhMm(sc->end).c_str(), evs.size(), sc->reports.size());
+    std::snprintf(facts, sizeof facts, "%s to %s - %zu tornado warnings, %zu reported tornadoes, %zu damage paths",
+                  HhMm(sc->start).c_str(), HhMm(sc->end).c_str(), evs.size(), sc->reports.size(), sc->damage.size());
     Note(24, kTop + 112, 272, facts);
     // airport list with scroll buttons
     const int ly = kTop + 160, listY = ly + 20, rowH = 22, listH = kApRows * rowH + 8;
@@ -382,7 +400,7 @@ void BuildScenTab() {
     // the time slider has its own little image (DrawScenTab), so moving it does not rebuild the whole window
     // right column: legend, start box
     const int rx = kPrevX + kPrev + 14, rw = kW - 10 - rx;
-    GroupBox(rx, kTop, rw, 160, "Legend");
+    GroupBox(rx, kTop, rw, 184, "Legend");
     auto swatch = [&](int y, u32 b1, u32 b2, u32 f1, u32 f2) {
         for (int j = 0; j < 16; ++j)
             for (int i = 0; i < 22; ++i) {
@@ -409,13 +427,23 @@ void BuildScenTab() {
     Text(rx + 44, kTop + 71, "Reported tornado (last 20 min)", t.text);
     tri(rx + 25, kTop + 102, C(122, 0, 0), C(180, 180, 180));
     Text(rx + 44, kTop + 95, "Reported tornado (earlier)", t.text);
-    Text(rx + 44, kTop + 119, "Start airport", t.text);
+    // damage path: one short bar per rating, EF0 to EF5
+    for (int e = 0; e <= 5; ++e) {
+        const int bx = rx + 14 + e * 26;
+        sChrome.Fill(bx, kTop + 121, 24, 8, C(0, 0, 0));
+        sChrome.Fill(bx + 1, kTop + 122, 22, 6, EfColour(e));
+        Text(bx + 8, kTop + 130, std::to_string(e), t.note);
+    }
+    Text(rx + 14 + 6 * 26 + 6, kTop + 119, "Damage path (EF)", t.text);
+    Text(rx + 44, kTop + 147, "Start airport", t.text);
+    AirportMark(sChrome, rx + 175, kTop + 154, 360, 1);
+    Text(rx + 192, kTop + 147, "Airport, 5,000 ft+ runway", t.text);
     for (int a = 0; a < 360; a += 3)
-        sChrome.Put(rx + 25 + int(6 * std::cos(a * kPi / 180)), kTop + 126 + int(6 * std::sin(a * kPi / 180)), t.dark == C(0, 0, 0) ? C(230, 230, 230) : C(0, 0, 0));
-    Note(rx + 14, kTop + 140, rw - 28, "Reports: NWS storm reports via IEM.");
+        sChrome.Put(rx + 25 + int(6 * std::cos(a * kPi / 180)), kTop + 154 + int(6 * std::sin(a * kPi / 180)), t.dark == C(0, 0, 0) ? C(230, 230, 230) : C(0, 0, 0));
+    Note(rx + 14, kTop + 166, rw - 28, "Reports: storm reports via IEM. Paths: NWS damage surveys.");
     const int sy = kH - 36 - 232;
     {  // Map pick: the closest airport and the closest paved airport to a spot clicked on the map
-        const int py = kTop + 172, ph = sy - 12 - py;
+        const int py = kTop + 196, ph = sy - 12 - py;
         GroupBox(rx, py, rw, ph, "Map pick");
         const ScenAirport* cur = CurAirport(*sc);
         auto row = [&](int y, int id, const std::string& what, const MapAp& m, bool paved, double nmv) {
@@ -526,6 +554,29 @@ void BuildPreview(Scen& sc, double t, bool flashOn) {
         for (size_t k = 0; k < p.size(); ++k)
             sPrev.Line(p[k].first, p[k].second, p[(k + 1) % p.size()].first, p[(k + 1) % p.size()].second, lit ? C(255, 255, 255) : C(255, 32, 32), 2);
     }
+    // airports with a runway over 5,000 ft: a dot over the whole area, the mark at 100 NM, mark and code at 50 / 25 NM
+    for (const MapAp& a : sc.all) {
+        if (a.ft <= kBigRunwayFt) continue;
+        const double x = X(a.lon), y = Y(a.lat);
+        if (x < -10 || y < -10 || x > kPrev + 10 || y > kPrev + 10) continue;
+        AirportMark(sPrev, x, y, RunwayHdg(a.e1), sPvZoom >= 1 ? 1 : 0);
+    }
+    // damage paths: as far as each tornado had got at t (black edge, then the rating's colour)
+    int paths = 0;
+    for (const ScenDamage& d : sc.damage) {
+        if (t < d.b) continue;
+        ++paths;
+        const double upto = d.pts.back().km * std::clamp((t - d.b) / (d.e - d.b), 0.0, 1.0);
+        const double wPx = d.widthYd * 0.0009144 / 111.32 * v.ppLat;  // the path's real width at this zoom
+        const int th = std::max(3, int(std::lround(wPx)));
+        for (int pass = 0; pass < 2; ++pass)
+            for (size_t k = 0; k + 1 < d.pts.size() && d.pts[k].km < upto; ++k) {
+                const ScenPathPt &a = d.pts[k], &b = d.pts[k + 1];
+                const double f = b.km > a.km ? std::min(1.0, (upto - a.km) / (b.km - a.km)) : 1.0;
+                const double lat = a.lat + (b.lat - a.lat) * f, lon = a.lon + (b.lon - a.lon) * f;
+                sPrev.Line(X(a.lon), Y(a.lat), X(lon), Y(lat), pass ? EfColour(a.ef) : C(0, 0, 0), pass ? th : th + 2);
+            }
+    }
     // reported tornadoes so far
     int reported = 0;
     for (const ScenReport& r : sc.reports) {
@@ -564,6 +615,16 @@ void BuildPreview(Scen& sc, double t, bool flashOn) {
         }
         sPrev.Fill(int(ax) - 1, int(ay) - 1, 3, 3, C(255, 255, 255));
         sPrevTexts.push_back({int(ax) + 10, int(ay) - 7, ap->id, kWhite, true});
+    }
+    if (sPvZoom >= 2) {  // airport codes where the start airport / map pick labels leave room
+        std::vector<std::array<int, 4>> boxes;
+        for (const TextItem& it : sPrevTexts) boxes.push_back({it.x, it.y, it.x + TextW(it.s), it.y + FontH()});
+        boxes.push_back({0, 0, kPrev, 24});  // the header line
+        for (const MapAp& a : sc.all) {
+            if (a.ft <= kBigRunwayFt) continue;
+            const int x = int(X(a.lon)) + 8, y = int(Y(a.lat)) - FontH() / 2 - 1;
+            if (PlaceLabel(boxes, x, y, a.id, kPrev, kPrev, 0)) sPrevTexts.push_back({x, y, a.id, kAirportText});
+        }
     }
     sPrevTexts.erase(std::remove_if(sPrevTexts.begin(), sPrevTexts.end(),
                                     [](const TextItem& it) { return it.x < 0 || it.y < 0 || it.x > kPrev - 30 || it.y > kPrev - 14; }),

@@ -96,7 +96,7 @@ void SettingsSave() {
 // Push the settings to the parts they control. Volumes and the wind strength are read where they are used.
 void SettingsApply() {
     UserSettings& s = gSettings;
-    s.brainMode = std::clamp(s.brainMode, 0, 2);
+    s.brainMode = std::clamp(s.brainMode, 0, 3);
     s.rangeIdx = std::clamp(s.rangeIdx, 0, 3);
     s.windowMode = std::clamp(s.windowMode, 0, 2);
     for (int* v : {&s.radioVol, &s.masterVol, &s.sirenVol, &s.roarVol}) *v = std::clamp(*v, 0, 100);

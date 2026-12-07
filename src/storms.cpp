@@ -19,10 +19,13 @@
 #include "XPLMGraphics.h"
 #include "XPLMScenery.h"
 
+#include "json.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <random>
@@ -177,16 +180,95 @@ int BrainModeNow() {
     const int m = gState.brainMode >= 0 ? gState.brainMode : int(std::lround(Tune("brain.mode", 0)));
     return std::clamp(m, 0, kBrainModes - 1);
 }
+
+// ---- Historical brain mode: a scenario's surveyed damage paths (damage.json, tools/dat_tracks.py) make the
+// tornadoes. Each path's tornado touches down at the path's start time, moves along the path at the survey's pace,
+// takes the rating of the stretch it is on (the strongest within hist.ef_window_km) and ropes out so that it lifts at
+// the path's end. It is given to the storm nearest the path (warned storms first, within hist.host_km); with none
+// there (or that storm busy with another tornado) a storm is made for it - without a cloud of its own when another
+// storm is close enough to cover it. The dice are not used; warnings still place and latch storms.
+struct HistPt { double lat = 0, lon = 0, km = 0; int ef = 0; };
+struct HistPath {
+    std::string id;
+    int rating = 0;
+    double b = 0, e = 0;
+    std::vector<HistPt> pts;
+    int storm = -1;     // storm id carrying it (-1: not started)
+    bool done = false;  // over (or over before we joined)
+};
+std::vector<HistPath> sHist;
+
+bool HistOn() { return gState.radarMode && !FeedLive() && !sHist.empty() && BrainModeNow() == kBrainHistorical; }
+// the dice: historical falls back to realistic where it has no paths (live mode, a scenario without damage.json)
+int DiceMode() { return BrainModeNow() == kBrainHistorical ? int(kBrainRealistic) : BrainModeNow(); }
+
+double HistTotalKm(const HistPath& p) { return p.pts.back().km; }
+// where the tornado is on its path at time t (start / end outside the path's times)
+double HistKmAt(const HistPath& p, double t) { return HistTotalKm(p) * std::clamp((t - p.b) / std::max(1.0, p.e - p.b), 0.0, 1.0); }
+void HistPos(const HistPath& p, double km, double& lat, double& lon) {
+    size_t k = 0;
+    while (k + 2 < p.pts.size() && p.pts[k + 1].km < km) ++k;
+    const HistPt &a = p.pts[k], &b = p.pts[k + 1];
+    const double f = b.km > a.km ? std::clamp((km - a.km) / (b.km - a.km), 0.0, 1.0) : 0.0;
+    lat = a.lat + (b.lat - a.lat) * f;
+    lon = a.lon + (b.lon - a.lon) * f;
+}
+int HistEf(const HistPath& p, double km) {
+    const double w = Tune("hist.ef_window_km", 1.0f);
+    int e = 0;
+    for (size_t k = 0; k + 1 < p.pts.size(); ++k)
+        if (p.pts[k + 1].km >= km - w && p.pts[k].km <= km + w) e = std::max(e, p.pts[k].ef);
+    return std::clamp(e, 0, 5);
+}
+
+double IsoSec(const std::string& s) {
+    int y, mo, d, h, mi, se;
+    if (std::sscanf(s.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &se) != 6) return 0;
+    y -= mo <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    const int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (double(era) * 146097 + doe - 719468) * 86400.0 + h * 3600.0 + mi * 60.0 + se;
+}
+
+void HistLoad(const std::filesystem::path& file) {
+    sHist.clear();
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return;
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    JVal j;
+    if (!JParser(text).Parse(j)) {
+        Log("Historical: damage.json is unreadable");
+        return;
+    }
+    for (const JVal& k : j["tracks"].a) {
+        HistPath p;
+        p.id = k["id"].str();
+        p.rating = int(k["rating"].num());
+        p.b = IsoSec(k["start"].str());
+        p.e = IsoSec(k["end"].str());
+        for (const JVal& q : k["path"].a) {
+            HistPt pt;
+            pt.lat = q[size_t(0)].num(), pt.lon = q[size_t(1)].num(), pt.ef = int(q[size_t(2)].num());
+            if (!p.pts.empty()) pt.km = p.pts.back().km + DistKm(p.pts.back().lat, p.pts.back().lon, pt.lat, pt.lon);
+            p.pts.push_back(pt);
+        }
+        if (p.pts.size() >= 2 && p.e > p.b) sHist.push_back(std::move(p));
+    }
+    std::sort(sHist.begin(), sHist.end(), [](const HistPath& a, const HistPath& b) { return a.b < b.b; });
+    char b[120];
+    std::snprintf(b, sizeof b, "Historical: %zu surveyed damage paths in this scenario", sHist.size());
+    Log(b);
+}
 unsigned BrainSeedNow() { return unsigned(Tune("brain.seed", 0)) + unsigned(gState.brainSeedAdd); }
 
 // Decide one warning (or a cyclic re-roll) and log it.
 BrainOut Decide(const Storm& s, const BrainIn& in, double now, const char* what) {
-    const BrainOut o = BrainDecide(in, BrainModeNow(), BrainSeedNow());
+    const BrainOut o = BrainDecide(in, DiceMode(), BrainSeedNow());
     char ol[48], b[320];
     if (in.haveOutlook) std::snprintf(ol, sizeof ol, "%.0f%%%s", in.prob * 100.0f, in.cig ? (" CIG" + std::to_string(in.cig)).c_str() : "");
     else std::snprintf(ol, sizeof ol, "no outlook");
     std::snprintf(b, sizeof b, "Brain: S%d %s: %s, %s%s%s, %s mode: %s", s.id, what, ol, in.tornadoTag.c_str(),
-                  in.damageTag.empty() ? "" : ", ", in.damageTag.c_str(), BrainModeName(BrainModeNow()), o.Describe().c_str());
+                  in.damageTag.empty() ? "" : ", ", in.damageTag.c_str(), BrainModeName(DiceMode()), o.Describe().c_str());
     Log(b);
     (void)now;
     return o;
@@ -280,7 +362,7 @@ void BrainStep(Storm& s, const std::map<std::string, FeedWarning>& active, doubl
     }
     if (s.torPending && now >= s.torAt) {
         s.torPending = false;
-        if (now >= s.torEnd && BrainModeNow() == kBrainMax) {
+        if (now >= s.torEnd && DiceMode() == kBrainMax) {
             // max mode promises a tornado for every warning: one whose life ran out before we joined (a late
             // update of an old warning) starts now, with its whole life
             const double life = s.torEnd - s.torAt;
@@ -356,6 +438,128 @@ void BrainStep(Storm& s, const std::map<std::string, FeedWarning>& active, doubl
             const BrainOut o = Decide(s, in, now, ("cycle " + std::to_string(s.cycles) + " of TOR " + latest->key).c_str());
             if (o.tornado) Schedule(s, o, now + o.delayS);
         }
+    }
+}
+
+// Historical mode, once per update: start the paths whose time has come, drive the ones under way.
+void HistStep(double now, double aLat, double aLon) {
+    if (!HistOn()) return;
+    const float morphS = std::max(5.0f, Tune("morph.seconds", 60));
+    const double descent = Tune("life.descent_s", 40);
+    char b[260];
+    for (size_t i = 0; i < sHist.size(); ++i) {
+        HistPath& p = sHist[i];
+        if (p.done) continue;
+        if (p.storm >= 0) {
+            Storm* s = Find(p.storm);
+            if (!s || s->hist != int(i)) {
+                p.done = true;
+                std::snprintf(b, sizeof b, "Historical: %s is over (its storm has gone)", p.id.c_str());
+                Log(b);
+                continue;
+            }
+            const double km = HistKmAt(p, now);
+            const bool down = s->stage == TorStage::Touchdown || s->stage == TorStage::OnGround;
+            const int e = HistEf(p, km);
+            if (down && e != s->ef) {
+                std::snprintf(b, sizeof b, "Historical: S%d %s: now EF%d (%s) at %.1f of %.1f km", s->id, p.id.c_str(), e,
+                              ShapeName(ShapeForEf(e)), km, HistTotalKm(p));
+                Log(b);
+                s->ef = e;
+                s->target = ShapeForEf(e);
+            }
+            // rope out in time to lift at the path's end: shrink to a rope (one morph per shape step), then rope out
+            const double ropeAt = p.e - RopeOutS() - double(int(s->shape) - int(Rope)) * morphS;
+            if (down && now >= std::max(ropeAt, p.b)) {
+                s->stage = TorStage::RopeOut;
+                s->stageT = 0;
+                s->morphT = 0;
+                std::snprintf(b, sizeof b, "Historical: S%d %s nears the end of its path -> rope-out", s->id, p.id.c_str());
+                Log(b);
+            }
+            if (s->stage == TorStage::Lifted || s->stage == TorStage::None) {
+                p.done = true;
+                s->hist = -1;
+                s->corrE = s->histE, s->corrN = s->histN, s->corrAge = 0;  // back to its own track, blended
+                s->histE = s->histN = 0;
+                std::snprintf(b, sizeof b, "Historical: S%d %s has lifted (path %.1f km)", s->id, p.id.c_str(), HistTotalKm(p));
+                Log(b);
+            }
+            continue;
+        }
+        if (now < p.b - descent) continue;  // touches down at the path's start time (its base reaches the ground then)
+        if (now >= p.e) {
+            p.done = true;
+            std::snprintf(b, sizeof b, "Historical: %s was over before we joined", p.id.c_str());
+            Log(b);
+            continue;
+        }
+        double la, lo;
+        HistPos(p, HistKmAt(p, now), la, lo);
+        // its storm: the nearest free one within hist.host_km, a warned one first
+        Storm* host = nullptr;
+        double best = 1e9;
+        const double hostKm = Tune("hist.host_km", 15);
+        for (Storm& s : sStorms) {
+            const bool busy = s.hist >= 0 || s.torPending || !(s.stage == TorStage::None || s.stage == TorStage::Lifted);
+            if (busy) continue;
+            const double d = DistKm(la, lo, s.lat, s.lon);
+            if (d > hostKm) continue;
+            const double score = d - (s.warned ? hostKm : 0.0);
+            if (score < best) best = score, host = &s;
+        }
+        if (!host) {
+            Storm s;
+            s.id = sNextId++;
+            // it moves the way the tornado goes, start to end, at the path's average pace
+            const HistPt &a = p.pts.front(), &z = p.pts.back();
+            const double n = (z.lat - a.lat) * 111.32, e = (z.lon - a.lon) * 111.32 * std::cos(a.lat * kPi / 180.0);
+            s.refTime = p.b, s.refLat = a.lat, s.refLon = a.lon;
+            s.dirFrom = float(std::fmod(std::atan2(-e, -n) * 180.0 / kPi + 360.0, 360.0));
+            s.speedKt = float(HistTotalKm(p) / std::max(60.0, p.e - p.b) * 3600.0 / 1.852);
+            s.refProduct = "damage path " + p.id;
+            Extrapolate(s, now, s.lat, s.lon);
+            double nearKm = 1e9;
+            for (const Storm& o : sStorms) nearKm = std::min(nearKm, DistKm(o.lat, o.lon, la, lo));
+            s.noCloud = nearKm <= Tune("hist.cover_km", 20);
+            double aElev = 0, x, y;
+            AircraftGeo(x, y, aElev);
+            s.elev = GroundElev(la, lo, aElev - XPLMGetDataf(XPLMFindDataRef("sim/flightmodel/position/y_agl")));
+            s.torLat = la, s.torLon = lo;
+            sStorms.push_back(s);
+            host = &sStorms.back();
+            std::snprintf(b, sizeof b, "Historical: %s has no free storm within %.0f km - storm S%d made for it%s", p.id.c_str(), hostKm,
+                          host->id, host->noCloud ? " (no cloud of its own: a storm is close by)" : "");
+            Log(b);
+        } else {
+            std::snprintf(b, sizeof b, "Historical: %s -> storm S%d%s, %.1f km from the path", p.id.c_str(), host->id,
+                          host->warned ? " (warned)" : "", DistKm(la, lo, host->lat, host->lon));
+            Log(b);
+        }
+        Storm& s = *host;
+        p.storm = s.id;
+        s.hist = int(i);
+        s.torAt = p.b;
+        s.torEnd = p.e;
+        s.peakEf = p.rating;
+        s.ef = HistEf(p, HistKmAt(p, now));
+        s.target = ShapeForEf(s.ef);
+        s.offE = s.offN = 0;
+        StartTornado(s, now, p.b);  // joined after the touchdown: already on the ground
+        // its cloud must be over it: a storm centre more than hist.max_off_km away is pulled toward the path (each
+        // update, below); a big pull near you rebuilds the weather now, like a warning's latch
+        const double off = DistKm(la, lo, s.lat, s.lon), pull = off - Tune("hist.max_off_km", 5);
+        if (pull > 0) {
+            if (DistKm(aLat, aLon, la, lo) <= Tune("wx.regen_near_km", 75) && pull > Tune("wx.latch_regen_km", 15)) PreviewStormJumped();
+            else PreviewResendStorm();
+        }
+        std::snprintf(b, sizeof b, "Historical: S%d %s (%s %s, %.1f km, %02d:%02dZ-%02d:%02dZ), %.0f nm from you", s.id, p.id.c_str(),
+                      ("EF" + std::to_string(p.rating)).c_str(), ShapeName(ShapeForEf(p.rating)), HistTotalKm(p),
+                      int(std::fmod(p.b, 86400.0) / 3600), int(std::fmod(p.b, 3600.0) / 60), int(std::fmod(p.e, 86400.0) / 3600),
+                      int(std::fmod(p.e, 3600.0) / 60), DistKm(aLat, aLon, la, lo) / 1.852);
+        Log(b);
+        const Storm* f = Find(sFocusId);
+        if (!f || f->stage == TorStage::None || f->stage == TorStage::Lifted) sFocusId = s.id;  // the camera goes to it
     }
 }
 
@@ -758,6 +962,7 @@ void StormsUpdate(float dt) {
 
     double aLat, aLon, aElev;
     AircraftGeo(aLat, aLon, aElev);
+    HistStep(now, aLat, aLon);
     const auto& truth = FeedTruth();
     const float blend = std::max(1.0f, Tune("feed.blend_s", 90));
     for (Storm& s : sStorms) {
@@ -814,7 +1019,7 @@ void StormsUpdate(float dt) {
             s.emergency = ref->emergency;
         }
         (void)warnedSince;
-        if (warned) BrainStep(s, activeNow, now);
+        if (warned && !HistOn()) BrainStep(s, activeNow, now);
         if (!warned && s.warned) {
             s.endedAt = now;
             if (s.torPending) {
@@ -823,7 +1028,7 @@ void StormsUpdate(float dt) {
                 std::snprintf(b, sizeof b, "Brain: S%d warning ended before its tornado touched down", s.id);
                 Log(b);
             }
-            if (s.stage == TorStage::Touchdown || s.stage == TorStage::OnGround) {
+            if ((s.stage == TorStage::Touchdown || s.stage == TorStage::OnGround) && s.hist < 0) {  // a path's tornado keeps going
                 s.stage = TorStage::RopeOut;
                 s.stageT = 0;
                 s.morphT = 0;
@@ -884,6 +1089,20 @@ void StormsUpdate(float dt) {
         s.torLat = s.lat;
         s.torLon = s.lon;
         OffsetLatLon(s.torLat, s.torLon, s.ancE + s.offE, s.ancN + s.offN);
+        if (s.hist >= 0 && s.hist < int(sHist.size())) {  // historical: exactly on its surveyed path
+            const HistPath& hp = sHist[size_t(s.hist)];
+            HistPos(hp, HistKmAt(hp, now), s.torLat, s.torLon);
+            // keep the storm's centre (worked out afresh above) within hist.max_off_km of it: cloud and tornado together
+            const double cLat = s.lat, cLon = s.lon;
+            const double dKm = DistKm(cLat, cLon, s.torLat, s.torLon), maxKm = Tune("hist.max_off_km", 5);
+            s.histE = s.histN = 0;
+            if (dKm > maxKm) {
+                const double k = 1.0 - maxKm / dKm, cosl = std::cos(cLat * kPi / 180.0);
+                s.histE = float((s.torLon - cLon) * 111320.0 * cosl * k);
+                s.histN = float((s.torLat - cLat) * 111320.0 * k);
+            }
+            OffsetLatLon(s.lat, s.lon, s.histE, s.histN);
+        }
         if (OnGround(s)) {
             s.pathKm += float(DistKm(pLat, pLon, s.torLat, s.torLon));
             if (s.track.empty() || now - s.trackT >= Tune("map.track_s", 30)) {
@@ -974,6 +1193,7 @@ void StormsClear() {
     sNextId = 1;
     sFocusId = -1;
     sForceSync = true;
+    for (HistPath& p : sHist) p.storm = -1, p.done = false;  // the paths start again on the new clock
     if (sProbe) XPLMDestroyProbe(sProbe);
     sProbe = nullptr;
 }
@@ -1015,6 +1235,7 @@ static void FocusStep(int dir, bool tornadoesOnly) {
 }
 
 void StormsFocusStep(int dir) { FocusStep(dir, false); }
+int StormsHistoricalPaths() { return HistOn() ? int(sHist.size()) : 0; }
 void StormsFocusTornado(int dir) { FocusStep(dir, true); }
 
 bool ScenarioModeStart(const std::string& name, bool camera) {
@@ -1022,6 +1243,7 @@ bool ScenarioModeStart(const std::string& name, bool camera) {
     else if (PreviewActive()) PreviewStop();
     StormsClear();
     const std::string dir = (std::filesystem::path(gPluginDir) / "scenarios" / std::filesystem::u8path(name)).u8string();
+    HistLoad(std::filesystem::u8path(dir) / "damage.json");
     if (!FeedStartScenario(dir)) return false;
     if (!RadarStart(dir)) {
         FeedStop();
@@ -1054,6 +1276,7 @@ bool LiveModeStart(bool camera) {
     if (gState.feedMode) FeedModeStop();
     else if (PreviewActive()) PreviewStop();
     StormsClear();
+    sHist.clear();  // live mode: no damage paths (historical rolls the dice as realistic)
     double aLat, aLon, aElev;
     AircraftGeo(aLat, aLon, aElev);
     const std::string dir = (std::filesystem::path(gPluginDir) / "live").u8string();
@@ -1085,6 +1308,7 @@ void FeedModeStop() {
     RadarStop();
     LiveFeedStop();
     StormsClear();
+    sHist.clear();
     gState.feedMode = false;
     gState.radarMode = false;
     Log("Feed: stopped");

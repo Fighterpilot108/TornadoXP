@@ -36,7 +36,7 @@ struct State {
     bool  mapCells = false;       // map: where each storm's core weather report was placed
     bool  mapEnded = true;        // map: warnings that ended in the last 10 minutes, in grey
     bool  mapOutlook = true;      // map: SPC tornado outlook areas (2% green, 5% brown, 10% yellow, ...; CIG black)
-    int   brainMode = -1;         // tornado brain: -1 = brain.mode from tornado.cfg, 0 realistic, 1 boosted, 2 max (Debug window)
+    int   brainMode = -1;         // tornado brain: -1 = brain.mode from tornado.cfg, 0 realistic, 1 boosted, 2 max, 3 historical
     int   brainSeedAdd = 0;       // Feed window "Reroll": added to brain.seed (new dice for warnings decided from now)
 };
 extern State gState;
@@ -44,7 +44,7 @@ const char* ShapeName(Shape s);
 
 // ---------- the user's settings (settings.cpp; Radar Station > Settings), saved in Output/preferences ----------
 struct UserSettings {
-    int  brainMode = 0;          // 0 realistic, 1 boosted, 2 max
+    int  brainMode = 0;          // 0 realistic, 1 boosted, 2 max, 3 historical (scenarios: the surveyed damage paths)
     bool radioOn = false;        // radio warnings: OFF by default (user 2026-12-05)
     int  radioRangeNm = 100;     // 25 / 50 / 100 / 250, 0 = every warning
     int  radioVol = 100;         // % of radio.volume
@@ -371,6 +371,10 @@ struct Storm {
     int    peakEf = 0;               // its hidden peak (ef = what it is now, following the life curve)
     int    cycles = 0;               // cyclic re-rolls so far (after a lift, still warned)
     double nextCycleT = 0;           // feed time of the next cyclic re-roll (0 = none scheduled)
+    // Historical brain mode: this storm's tornado follows a surveyed damage path (index into the scenario's paths)
+    int    hist = -1;
+    float  histE = 0, histN = 0;     // how far its centre is pulled toward that tornado now (m; blended out after)
+    bool   noCloud = false;          // made for a path next to another storm: no weather of its own (that storm's covers it)
 };
 struct EndedPoly { std::vector<LatLon> poly; double endedAt = 0; };
 void StormsUpdate(float dt);         // flight loop, after FeedPoll
@@ -383,6 +387,7 @@ void FeedModeStart();                // start the preview in feed mode and read 
 bool ScenarioModeStart(const std::string& name, bool camera = true);  // feed mode on a historical scenario: radar storms + its warnings
 bool LiveModeStart(bool camera = false);                // feed mode on live radar + live warnings (the live feed helper), X-Plane on real time
 void StormsFocusTornado(int dir);    // next / previous storm with a tornado
+int  StormsHistoricalPaths();        // Historical brain mode: damage paths of the running scenario (0: dice decide)
 void FeedModeStop();
 const char* StageName(const Storm& s);
 int  StormsGateHeld();               // radar storms the outlook gate holds back now (radar mode)

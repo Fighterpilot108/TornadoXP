@@ -1,4 +1,5 @@
-"""Scenario metadata for the Radar Station's Scenarios tab -> scenarios/<name>/scenario.json.
+"""Scenario metadata for the Radar Station's Scenarios tab -> scenarios_full/<name>/scenario.json
+(the full scenario; tools/scen_ship.py bakes it into scenarios/<name>/).
 
     python tools/scen_meta.py                 every scenario folder known to radarscen.py
     python tools/scen_meta.py 2026-04-23_enid  one scenario
@@ -138,13 +139,13 @@ def reports(name, sc, box):
 
 
 def main():
-    names = sys.argv[1:] or [n for n in rs.SCENARIOS if os.path.isdir(os.path.join(ROOT, 'scenarios', n))]
+    names = sys.argv[1:] or [n for n in rs.SCENARIOS if os.path.isdir(os.path.join(ROOT, 'scenarios_full', n))]
     aps = load_airports()
     alls = {a['id']: a for a in load_all_airports()}
     print('%d land airports with a %d ft+ runway in %s' % (len(aps), MIN_RWY_FT, APT))
     for name in names:
         sc = rs.SCENARIOS[name]
-        sdir = os.path.join(ROOT, 'scenarios', name)
+        sdir = os.path.join(ROOT, 'scenarios_full', name)
         g = json.load(open(os.path.join(sdir, 'radar', 'index.json')))['products']['refl']['grid']
         box = (g['lat_n'] - g['ny'] * g['dlat'], g['lat_n'], g['lon_w'], g['lon_w'] + g['nx'] * g['dlon'])
         icao, ala, alo = sc['airport']

@@ -28,9 +28,11 @@ struct BrainOut {
     std::string Describe() const;
 };
 
-// mode 0 realistic, 1 boosted, 2 max (brain.mode); seed: brain.seed (0 = default dice)
+// mode 0 realistic, 1 boosted, 2 max, 3 historical (brain.mode); seed: brain.seed (0 = default dice)
 // max: every warning makes a tornado (cyclic re-rolls keep their brain.cycle_mul odds), EF mix as boosted
-enum { kBrainRealistic = 0, kBrainBoosted = 1, kBrainMax = 2, kBrainModes = 3 };
+// historical: a scenario's surveyed damage paths (damage.json) make the tornadoes, not the dice (storms.cpp); where
+// there are none (live mode, a scenario without paths) the dice roll as realistic
+enum { kBrainRealistic = 0, kBrainBoosted = 1, kBrainMax = 2, kBrainHistorical = 3, kBrainModes = 4 };
 const char* BrainModeName(int mode);
 BrainOut BrainDecide(const BrainIn& in, int mode, unsigned seed);
 bool BrainTagged(const std::string& tornadoTag, const std::string& damageTag, bool pds, bool emergency);

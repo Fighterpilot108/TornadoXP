@@ -199,7 +199,7 @@ struct Button {
 enum Id {
     kNone, kClose, kPopOut, kTabRadar, kTabSettings, kGoLive, kScenario, kStop, kTRadar, kTCounties, kTWarnings,
     kTRings, kDarkMode, kR25, kR50, kR100, kR250, kCenter, kReplay, kSkip, kRStop, kRadioOn, kBrain0, kBrain1,
-    kBrain2, kShowText, kTTowns, kAck, kShowDisc, kWin0, kWin1, kWin2, kRad25, kRad50, kRad100, kRad250, kRadAll,
+    kBrain2, kBrain3, kShowText, kTTowns, kAck, kShowDisc, kWin0, kWin1, kWin2, kRad25, kRad50, kRad100, kRad250, kRadAll,
     kLive100, kLive250, kSirensOn, kRoarOn, kWindsOn, kFreeze, kTabScen, kComboBtn, kApUp, kApDown, kStepBack, kLoopPlay,
     kStepFwd, kPlayScen, kPickAny, kPickPaved, kPvZoom0, kPvZoom1, kPvZoom2, kPvZoom3, kSpawnAny, kSpawnPaved, kSpawn, kTCancelled, kRow0 = 100, kApRow0 = 300, kScenRow0 = 600
 };
@@ -272,6 +272,8 @@ double sStatT = 0;
 
 const float kRanges[] = {25, 50, 100, 250};
 const float kWhite[3] = {1, 1, 1}, kGreen[3] = {0.0f, 1.0f, 0.4f}, kGrey[3] = {0.78f, 0.78f, 0.78f};
+const float kAirportText[3] = {0.78f, 0.69f, 1.0f};  // airport codes (lavender, like their marks)
+void AirportMark(Surf& s, double x, double y, int hdg, int size);  // below, before BuildOverlay
 
 const Theme& T() { return gSettings.dark ? kDark : kLight; }
 
@@ -310,6 +312,12 @@ u32 DbzColour(float dbz) {
     for (const auto& p : kPal)
         if (dbz >= p.t) c = p.c;
     return c;
+}
+
+// damage path colour by EF rating (Scenarios preview; drawn with a black edge so it reads over the radar)
+u32 EfColour(int ef) {
+    static const u32 kEf[] = {C(150, 225, 255), C(40, 210, 90), C(255, 235, 0), C(255, 140, 0), C(255, 30, 30), C(235, 60, 255)};
+    return kEf[std::clamp(ef, 0, 5)];
 }
 
 bool Hot(const FeedWarning& w) {  // observed or above
@@ -475,22 +483,24 @@ void BuildSettings() {
     sSliders.clear();
     UserSettings& g = gSettings;
     // column 1
-    GroupBox(10, kTop, 410, 150, "Tornado brain");
+    GroupBox(10, kTop, 410, 176, "Tornado brain");
     Check(24, kTop + 24, kBrain0, "Realistic", g.brainMode == 0, true);
     Check(24, kTop + 50, kBrain1, "Boosted", g.brainMode == 1, true);
     Check(24, kTop + 76, kBrain2, "Max", g.brainMode == 2, true);
+    Check(24, kTop + 102, kBrain3, "Historical (scenarios)", g.brainMode == 3, true);
     static const char* kBrainNote[] = {"Realistic: Follows realistic tornado statistics.", "Boosted: Boosts tornado spawn chance.",
-                                       "Max: Every warning spawns a tornado."};
-    Note(24, kTop + 108, 380, kBrainNote[std::clamp(g.brainMode, 0, 2)]);
-    GroupBox(10, kTop + 160, 410, 130, "Window");
-    Check(24, kTop + 184, kWin0, "Floating in X-Plane", g.windowMode == 0, true);
-    Check(24, kTop + 210, kWin1, "Popped out (own window)", g.windowMode == 1, true);
-    Check(24, kTop + 236, kWin2, InVr() ? "VR" : "VR (when X-Plane is in VR)", g.windowMode == 2, true);
-    GroupBox(10, kTop + 300, 410, 170, "About");
-    Text(24, kTop + 324, "TornadoXP 1.0.1 - not a warning system", T().text);
-    Note(24, kTop + 346, 380, "Do not use for real-world safety decisions. Radar: NOAA MRMS. Warnings and outlook: IEM (Iowa State). "
+                                       "Max: Every warning spawns a tornado.",
+                                       "Historical: Scenarios replay the real tornadoes along their surveyed damage paths. Live mode uses Realistic."};
+    Note(24, kTop + 132, 380, kBrainNote[std::clamp(g.brainMode, 0, 3)]);
+    GroupBox(10, kTop + 186, 410, 130, "Window");
+    Check(24, kTop + 210, kWin0, "Floating in X-Plane", g.windowMode == 0, true);
+    Check(24, kTop + 236, kWin1, "Popped out (own window)", g.windowMode == 1, true);
+    Check(24, kTop + 262, kWin2, InVr() ? "VR" : "VR (when X-Plane is in VR)", g.windowMode == 2, true);
+    GroupBox(10, kTop + 326, 410, 170, "About");
+    Text(24, kTop + 350, "TornadoXP 1.0.1 - not a warning system", T().text);
+    Note(24, kTop + 372, 380, "Do not use for real-world safety decisions. Radar: NOAA MRMS. Warnings and outlook: IEM (Iowa State). Damage paths: NWS damage surveys. "
                               "Counties and towns: US Census Bureau. Sirens: OpenStreetMap (ODbL).");
-    Btn(24, kTop + 424, 150, 30, kShowDisc, "Show disclaimer", false);
+    Btn(24, kTop + 450, 150, 30, kShowDisc, "Show disclaimer", false);
     // column 2
     GroupBox(430, kTop, 420, 180, "Radio warnings");
     Check(444, kTop + 24, kRadioOn, "Enable radio warnings", g.radioOn, false);
@@ -711,6 +721,12 @@ void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string
             Text(kLegX + 28, y + 2, "CANCELLED", t.text);
             y += 24;
         }
+        {  // airports with a runway over 5,000 ft
+            AirportMark(sChrome, kLegX + 11, y + 9, 360, 1);
+            Text(kLegX + 28, y - 4, "AIRPORT", t.text);
+            Text(kLegX + 28, y + 11, "5000+ FT", t.text);
+            y += 30;
+        }
 
         // right column: selected warning
         const FeedWarning* sel = nullptr;
@@ -877,7 +893,52 @@ void BuildBase(const View& v, bool haveFrame) {
     }
 }
 
+// Airports with a runway over 5,000 ft (user, 2026-12-07) on the Radar scope and the Scenarios preview: a chart-style
+// mark - a ring with a bar along the longest runway - in lavender with a black edge (no radar colour is like it).
+constexpr int kBigRunwayFt = 5000;
+constexpr u32 kAirportCol = C(190, 160, 255);
+int RunwayHdg(const std::string& end) {  // "09L" -> 90, "36" -> 360; -1 if the name has no number
+    int n = 0, digits = 0;
+    for (char c : end) {
+        if (c < '0' || c > '9') break;
+        n = n * 10 + (c - '0');
+        ++digits;
+    }
+    return digits && n >= 1 && n <= 36 ? n * 10 : -1;
+}
+// size 0: a small dot (zoomed far out); 1: the ring with the runway bar
+void AirportMark(Surf& s, double x, double y, int hdg, int size) {
+    if (size <= 0) {
+        s.Fill(int(x) - 2, int(y) - 2, 4, 4, C(0, 0, 0));
+        s.Fill(int(x) - 1, int(y) - 1, 2, 2, kAirportCol);
+        return;
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        const u32 c = pass ? kAirportCol : C(0, 0, 0);
+        for (int a = 0; a < 360; a += 4) {
+            const double r = 5.0, ca = std::cos(a * kPi / 180), sa = std::sin(a * kPi / 180);
+            if (pass) s.Put(int(std::lround(x + r * ca)), int(std::lround(y + r * sa)), c);
+            else
+                for (double rr : {4.0, 6.0}) s.Put(int(std::lround(x + rr * ca)), int(std::lround(y + rr * sa)), c);
+        }
+        if (hdg >= 0) {  // the runway, through the ring and a little beyond it
+            const double h = hdg * kPi / 180.0, dx = std::sin(h) * 8.0, dy = -std::cos(h) * 8.0;
+            s.Line(x - dx, y - dy, x + dx, y + dy, c, pass ? 2 : 4);
+        }
+    }
+}
+// a label goes in only where it overlaps nothing placed yet
+bool PlaceLabel(std::vector<std::array<int, 4>>& boxes, int x, int y, const std::string& text, int limitW, int limitH, int top) {
+    const int w = TextW(text), h = FontH();
+    if (x < 2 || y < top || x + w > limitW - 2 || y + h > limitH - 2) return false;
+    for (const auto& b : boxes)
+        if (x - 3 < b[2] && x + w + 3 > b[0] && y - 2 < b[3] && y + h + 2 > b[1]) return false;
+    boxes.push_back({x, y, x + w, y + h});
+    return true;
+}
+
 void DrawSpawnOnScope(const View& v);
+void DrawBigAirports(const View& v, bool labels);
 void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, const std::string& selKey, bool flashOn,
                   double acLat, double acLon, float hdg) {
     sScopeSurf = sBase;
@@ -928,6 +989,7 @@ void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, c
             else draw(w);
         if (sel) draw(sel);
     }
+    DrawBigAirports(v, false);  // under the rings and the aircraft
     const double ax = v.X(acLon), ay = v.Y(acLat);
     if (gSettings.showRings)
         for (int ring = 1; ring <= 2; ++ring) {
@@ -991,6 +1053,7 @@ void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, c
             if (++placed >= 60) break;
         }
     }
+    DrawBigAirports(v, true);  // their codes, where town names and ring labels leave room
 }
 
 #include "radarwin_scen.inc"
@@ -1442,9 +1505,10 @@ void Press(int id, const std::vector<const FeedWarning*>& warns) {
         case kRStop: RadioStop(); break;
         case kRadioOn: g.radioOn = !g.radioOn; break;
         case kShowText: TextWinOpen(); break;
-        case kBrain0: case kBrain1: case kBrain2:
+        case kBrain0: case kBrain1: case kBrain2: case kBrain3:
             g.brainMode = id - kBrain0;
-            Log(std::string("Radar Station: tornado brain ") + (id == kBrain0 ? "realistic" : id == kBrain1 ? "boosted" : "max"));
+            Log(std::string("Radar Station: tornado brain ") +
+                (id == kBrain0 ? "realistic" : id == kBrain1 ? "boosted" : id == kBrain2 ? "max" : "historical"));
             break;
         default:
             if (id >= kScenRow0) {  // a scenario in the drop-down list

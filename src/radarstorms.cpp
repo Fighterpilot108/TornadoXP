@@ -39,9 +39,18 @@ struct Product {
 
 using Products = std::map<std::string, Product>;
 
+// A baked scenario (tornadoxp_radar bake): the finder's cells for every scan over the whole area, so no radar
+// products are decoded here; the radar pictures (index.json) are a reduced reflectivity loop for display only.
+struct BakedScan {
+    double t = 0;
+    std::vector<radar::Cell> cells;
+};
+using Baked = std::vector<BakedScan>;
+
 struct Job {
     std::shared_ptr<const Products> prod;  // the index as it was when queued (live mode replaces it)
-    std::vector<int> scans;  // indices into prod's reflectivity frames, in order
+    std::shared_ptr<const Baked> baked;    // baked scenario: scans come from here instead
+    std::vector<int> scans;  // indices into the baked scans, else into prod's reflectivity frames, in order
     bool reset = false;
     double acLat = 0, acLon = 0;
     std::set<int> hold;
@@ -50,6 +59,7 @@ struct Job {
 
 fs::path sDir;
 std::shared_ptr<const Products> sProd;  // main thread swaps it; jobs keep their own reference
+std::shared_ptr<const Baked> sBaked;    // set for a baked scenario (radar/cells.json)
 bool sLive = false;                     // live mode: index.json changes (the live feed helper)
 float sIndexT = 0;
 fs::file_time_type sIndexStamp{};
@@ -127,6 +137,16 @@ void Worker() {
             {
                 std::lock_guard<std::mutex> lk(sMx);
                 if (sQuit) break;  // stopping: do not finish a long catch-up
+            }
+            if (job.baked) {
+                if (idx < 0 || size_t(idx) >= job.baked->size()) continue;
+                const BakedScan& bs = (*job.baked)[size_t(idx)];
+                // the baked cores within range, merged: the same as FindCells on the radar pictures
+                const std::vector<radar::Cell> cells = radar::MergeCells(bs.cells, sParams, job.acLat, job.acLon);
+                for (radar::Track& k : sTracker->Tracks()) k.hold = job.hold.count(k.id) > 0;
+                sTracker->Update(bs.t, cells);
+                lastT = bs.t;
+                continue;
             }
             if (idx < 0 || size_t(idx) >= refl.frames.size()) continue;
             const auto& rf = refl.frames[size_t(idx)];
@@ -243,6 +263,52 @@ static std::shared_ptr<const Products> LoadIndex(std::string& err) {
     return prod;
 }
 
+// radar/cells.json -> the baked scans (nullptr: not a baked scenario, or unreadable)
+static std::shared_ptr<const Baked> LoadBaked(std::string& err) {
+    std::error_code ec;
+    const fs::path p = sDir / "radar" / "cells.json";
+    if (!fs::exists(p, ec)) return nullptr;
+    tx::JVal j;
+    if (!tx::JParser(ReadText(p)).Parse(j)) {
+        err = "radar/cells.json is unreadable";
+        return nullptr;
+    }
+    auto b = std::make_shared<Baked>();
+    for (const tx::JVal& s : j["scans"].a) {
+        BakedScan bs;
+        bs.t = s["t"].num();
+        for (const tx::JVal& c : s["c"].a) {
+            if (c.size() < 11) continue;
+            radar::Cell k;
+            k.lat = c[size_t(0)].num(), k.lon = c[size_t(1)].num();
+            k.areaKm2 = float(c[size_t(2)].num()), k.maxDbz = float(c[size_t(3)].num()), k.topKm = float(c[size_t(4)].num());
+            k.meshMm = float(c[size_t(5)].num()), k.rot = float(c[size_t(6)].num()), k.convFrac = float(c[size_t(7)].num());
+            k.rotLat = c[size_t(8)].num(), k.rotLon = c[size_t(9)].num();
+            const int fl = int(c[size_t(10)].num());
+            k.nearSevere = (fl & 1) != 0, k.severe = (fl & 2) != 0;
+            bs.cells.push_back(k);
+        }
+        if (bs.t > 0) b->push_back(std::move(bs));
+    }
+    std::sort(b->begin(), b->end(), [](const BakedScan& x, const BakedScan& y) { return x.t < y.t; });
+    if (b->empty()) {
+        err = "radar/cells.json has no scans";
+        return nullptr;
+    }
+    return b;
+}
+
+// the scan times the tracker steps through: the baked scans, else the reflectivity frames
+static std::vector<double> ScanTimes() {
+    std::vector<double> t;
+    if (sBaked) {
+        for (const BakedScan& b : *sBaked) t.push_back(b.t);
+    } else if (sProd) {
+        for (const auto& f : sProd->at("refl").frames) t.push_back(f.first);
+    }
+    return t;
+}
+
 bool RadarStart(const std::string& scenarioDir, bool live) {
     RadarStop();
     sDir = fs::u8path(scenarioDir);
@@ -260,6 +326,9 @@ bool RadarStart(const std::string& scenarioDir, bool live) {
         err = "waiting for the live feed helper";
     } else {
         sProd = LoadIndex(err);
+        std::string berr;
+        sBaked = sProd ? LoadBaked(berr) : nullptr;
+        if (!berr.empty()) Log("Radar: " + berr + " - finding storms in the radar pictures instead");
     }
     sWaitIndex = false;
     sWaitT = 0;
@@ -283,9 +352,9 @@ bool RadarStart(const std::string& scenarioDir, bool live) {
     sRunning = true;
     char b[160];
     if (sProd) {
-        const auto& fr = sProd->at("refl").frames;
-        std::snprintf(b, sizeof b, "Radar%s: %zu scans %s-%s", live ? " (live)" : "", fr.size(), HhMmZ(fr.front().first).c_str(),
-                      HhMmZ(fr.back().first).c_str());
+        const std::vector<double> st = ScanTimes();
+        std::snprintf(b, sizeof b, "Radar%s: %zu scans %s-%s%s", live ? " (live)" : "", st.size(), HhMmZ(st.front()).c_str(),
+                      HhMmZ(st.back()).c_str(), sBaked ? " (baked storm cells)" : "");
     } else {
         std::snprintf(b, sizeof b, "Radar (live): waiting for the first scans (%s)", err.c_str());
     }
@@ -307,6 +376,7 @@ void RadarStop() {
     sTracker.reset();
     sSnap.clear();
     sProd.reset();
+    sBaked.reset();
     sRunning = false;
     sStatus = "Radar off";
 }
@@ -359,6 +429,7 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         if (jumped || sWaitT >= Tune("radar.retry_s", 30)) {
             std::string err;
             if (auto p = LoadIndex(err)) sProd = p;
+            if (sProd && !sBaked) sBaked = LoadBaked(err);
             sWaitIndex = false;
             sQueuedT = -1;  // a reset catch-up
         }
@@ -387,11 +458,12 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         std::lock_guard<std::mutex> lk(sMx);
         if (sBusy || !sJobs.empty()) return;  // one job at a time
     }
-    const auto& frames = sProd->at("refl").frames;
+    const std::vector<double> times = ScanTimes();
     int idx = -1;
-    for (size_t i = 0; i < frames.size() && frames[i].first <= simT; ++i) idx = int(i);
+    for (size_t i = 0; i < times.size() && times[i] <= simT; ++i) idx = int(i);
     Job job;
     job.prod = sProd;
+    job.baked = sBaked;
     job.acLat = acLat;
     job.acLon = acLon;
     job.hold = hold;
@@ -405,7 +477,7 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         sQueuedT = -1;
         return;
     }
-    const double tIdx = frames[size_t(idx)].first;
+    const double tIdx = times[size_t(idx)];
     if (jumped || sQueuedT < 0 || tIdx < sQueuedT) {
         // a new start or a time jump: rebuild the storms from the last 30 minutes of scans
         job.reset = true;
@@ -418,7 +490,7 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         sCatchUp = true;
     } else if (tIdx > sQueuedT) {
         for (int i = 0; i <= idx; ++i)
-            if (frames[size_t(i)].first > sQueuedT) job.scans.push_back(i);
+            if (times[size_t(i)] > sQueuedT) job.scans.push_back(i);
     } else {
         return;
     }
