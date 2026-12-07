@@ -42,6 +42,7 @@ std::vector<Field> Fields(UserSettings& s) {
             {"dark_mode", nullptr, &s.dark},              {"show_radar", nullptr, &s.showRadar},
             {"show_counties", nullptr, &s.showCounties},  {"show_warnings", nullptr, &s.showWarnings},
             {"show_towns", nullptr, &s.showTowns},        {"show_rings", nullptr, &s.showRings},
+            {"show_cancelled", nullptr, &s.showCancelled},
             {"range_index", &s.rangeIdx, nullptr},        {"disclaimer_ack", &s.ackVersion, nullptr}};
 }
 }  // namespace

@@ -67,11 +67,13 @@ bool sSnapNew = false;
 bool sCatchUp = true;   // until the first catch-up (start / time jump) has published its storms (sMx)
 int sGen = 0;
 std::atomic<int> sCatchDone{0}, sCatchTotal{0};  // progress of the catch-up job (Radar Station's loading bar)
+bool sCatchFailed = false;  // a catch-up read no scan at all (files gone): redo it when the index changes (sMx)
 std::vector<std::string> sMsgs;
 // main thread
 bool sRunning = false;
 double sQueuedT = -1;     // time of the last scan handed to the worker (-1 none)
 double sLastSim = 0;
+bool sWaitIndex = false;  // the last catch-up read nothing: no new job until the index changes
 std::string sStatus = "Radar off";
 int sActive = 0;
 
@@ -183,6 +185,11 @@ void Worker() {
             sSnapT = lastT;
             sSnapNew = true;
             sCatchUp = false;
+        } else if (lastT <= 0 && job.reset && job.gen == sGen) {
+            // nothing readable: show "waiting" instead of a finished-looking d / n, and retry on the next index
+            sCatchDone = 0;
+            sCatchTotal = 0;
+            sCatchFailed = true;
         }
         for (auto& m : msgs) sMsgs.push_back(std::move(m));
         sBusy = false;
@@ -242,7 +249,16 @@ bool RadarStart(const std::string& scenarioDir, bool live) {
     std::error_code ec;
     sIndexStamp = fs::last_write_time(sDir / "radar" / "index.json", ec);
     std::string err;
-    sProd = LoadIndex(err);
+    if (live) {
+        // the index on disk may be a previous session's (another area, files about to be deleted): wait until the
+        // helper writes its own (it always rewrites it in its first round)
+        sProd.reset();
+        err = "waiting for the live feed helper";
+    } else {
+        sProd = LoadIndex(err);
+    }
+    sWaitIndex = false;
+    sCatchFailed = false;
     if (!sProd && !live) {
         sStatus = "Radar: " + err + " in the scenario";
         Log(sStatus);
@@ -322,6 +338,11 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
         std::lock_guard<std::mutex> lk(sMx);
         for (const std::string& m : sMsgs) Log(m);
         sMsgs.clear();
+        if (sCatchFailed) {
+            sCatchFailed = false;
+            sWaitIndex = true;
+            Log("Radar: none of the catch-up scans could be read - waiting for a new radar index");
+        }
     }
     if (sLive) {  // the live feed helper rewrote the index: new scans (and old ones pruned)
         sIndexT += dt;
@@ -335,12 +356,14 @@ void RadarUpdate(double simT, double acLat, double acLon, const std::set<int>& h
                     const bool first = !sProd;
                     sProd = p;
                     sIndexStamp = st;
+                    if (sWaitIndex) sQueuedT = -1;  // redo the catch-up from scratch on the new scans
+                    sWaitIndex = false;
                     if (first) Log("Radar (live): first scans arrived");
                 }
             }
         }
     }
-    if (!sProd) return;
+    if (!sProd || sWaitIndex) return;
     {
         std::lock_guard<std::mutex> lk(sMx);
         if (sBusy || !sJobs.empty()) return;  // one job at a time

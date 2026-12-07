@@ -1,7 +1,9 @@
 // tornadoxp_live - TornadoXP's live feed helper (replaces tools/livefeed.py; docs/PLAN_livefeed_cpp.md).
 //
-//   tornadoxp_live --lat 31.23 --lon -94.75 [--range-nm 250] [--out <dir>] [--radar-s 30] [--warn-s 60]
+//   tornadoxp_live --lat 31.23 --lon -94.75 [--range-nm 250] [--out <dir>] [--radar-s 30] [--warn-s 120]
 //                  [--outlook-s 1800] [--backfill-min 36] [--keep-h 2] [--parent-pid N] [--now ISO] [--once]
+//                  [--backup-warnings]  (test: warnings from the backup source only)
+//                  [--test-iem-down <file>]  (test: while <file> exists, IEM requests fail without being sent)
 //
 // Keeps <out> (the plugin's live/ folder) up to date, in the historical-scenario format, so the plugin's scenario
 // code plays it on X-Plane's clock: radar/index.json + radar/<product>/*.png (NOAA MRMS, AWS Open Data),
@@ -12,6 +14,8 @@
 // Test commands (compare with the Python reference, docs/PLAN_livefeed_cpp.md T1/T2):
 //   tornadoxp_live --test-tags <scenario dir>           re-derive every warning's tags from its text, list differences
 //   tornadoxp_live --test-outlook <start> <end> <out>   outlook.json for a window (like outlook.py --start --end)
+//   tornadoxp_live --test-alias <events.geojson> <now> <out>  back from the backup: IEM's copies keep the backup number
+#include <chrono>
 #include "live.h"
 
 #include <algorithm>
@@ -40,11 +44,12 @@ struct Args {
     double lat = 0, lon = 0, rangeNm = 250;
     bool haveLat = false, haveLon = false;
     std::string out;
-    int radarS = 30, warnS = 60, outlookS = 1800, backfillMin = 36;
+    int radarS = 30, warnS = 120, outlookS = 1800, backfillMin = 36;
     double keepH = 2.0;
     long parentPid = 0;
     std::string now;
     bool once = false;
+    bool backupOnly = false;  // --backup-warnings: use the backup warnings source only (testing)
 };
 
 void WatchParent(long pid) {
@@ -121,8 +126,62 @@ int TestOutlook(const std::string& a, const std::string& b, const std::string& o
     return 0;
 }
 
+// --test-alias: the warnings of <events.geojson> become backup-source events, then one IEM round at <now> must
+// match IEM's copies to them (alias_eventid in <out>/warnings/events.geojson)
+int TestAlias(const std::string& events, const std::string& nowIso, const std::string& out) {
+    double t;
+    std::string text, err;
+    JVal ev;
+    if (!ParseTimeArg(nowIso, t) || !ReadFile(events, text) || !tx::JParser(text).Parse(ev)) {
+        std::printf("usage: --test-alias <events.geojson> <now ISO> <out dir>\n");
+        return 2;
+    }
+    gClockOffset = t - WallUnix();
+    gClockFixed = t;
+    std::error_code ec;
+    fs::create_directories(fs::u8path(out) / "warnings" / "nwstext", ec);
+    LogInit((fs::u8path(out) / "livefeed.log").u8string());
+    WarnState ws;
+    double la = 0, lo = 0;
+    for (const JVal& f : ev["features"].a) {
+        const JVal& p = f["properties"];
+        const JVal& ring = f["geometry"]["coordinates"][size_t(0)][size_t(0)];
+        BackupEvent e;
+        e.wfo = p["wfo"].str();
+        e.eventid = kBackupBase + (++ws.backup.counter);
+        for (size_t k = 0; k + 1 < ring.size(); ++k) e.ring.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
+        if (e.ring.empty()) continue;
+        for (const BackupPt& q : e.ring) e.lat += q.lat / double(e.ring.size()), e.lon += q.lon / double(e.ring.size());
+        ParseIso(p["expire"].str(), e.end);
+        e.products.push_back(f);
+        la = e.lat, lo = e.lon;
+        std::printf("backup event %d: %s #%d at %.2f, %.2f\n", e.eventid, e.wfo.c_str(), int(p["eventid"].num()), e.lat, e.lon);
+        ws.backup.events.push_back(e);
+    }
+    const double r = 250 / 60.0, rl = r / std::cos(la * 3.14159265358979323846 / 180.0);
+    const Box box{la - r, la + r, lo - rl, lo + rl};
+    if (!WarningsStep(out, box, ws, err)) {
+        std::printf("ERROR %s\n", err.c_str());
+        return 1;
+    }
+    std::string res;
+    JVal outEv;
+    ReadFile((fs::u8path(out) / "warnings" / "events.geojson").u8string(), res);
+    tx::JParser(res).Parse(outEv);
+    int n = 0, aliased = 0;
+    for (const JVal& f : outEv["features"].a) {
+        const JVal& p = f["properties"];
+        ++n;
+        if (!p["alias_eventid"].isNull()) ++aliased;
+        std::printf("IEM %s #%d %s -> alias %s\n", p["wfo"].str().c_str(), int(p["eventid"].num()), p["status"].str().c_str(),
+                    p["alias_eventid"].isNull() ? "none" : std::to_string(int(p["alias_eventid"].num())).c_str());
+    }
+    std::printf("%d products, %d with the backup number\n", n, aliased);
+    return aliased > 0 ? 0 : 1;
+}
+
 void WriteStatus(const std::string& out, const Args& a, const Box& box, const RadarState& rs, const WarnState& ws,
-                 const std::string& err) {
+                 const std::string& err, const std::string& warnErr, double warnOkWall, bool warnBackup) {
     JVal s = JObj();
     JSet(s, "wall", JNum(WallUnix()));
     JSet(s, "now", JStr(Iso(NowUnix())));
@@ -137,6 +196,10 @@ void WriteStatus(const std::string& out, const Args& a, const Box& box, const Ra
     JSet(s, "radar_scans", JNum(RadarScans(rs)));
     JSet(s, "tor_active", JNum(ws.active));
     JSet(s, "error", JStr(err));
+    // the warnings source: its last error stays here until a download works again (the Radar Station shows it)
+    JSet(s, "warnings_error", JStr(warnErr));
+    JSet(s, "warnings_ok_wall", JNum(warnOkWall));
+    JSet(s, "warnings_source", JStr(warnBackup ? "backup" : "iem"));
     std::string werr;
     if (!WriteAtomic((fs::u8path(out) / "status.json").u8string(), JDump(s), werr)) Log("ERROR status: " + werr);
 }
@@ -171,8 +234,16 @@ int Run(const Args& a) {
     WarnState ws;
     const fs::path tdir = fs::u8path(a.out) / "warnings" / "nwstext";
     fs::create_directories(tdir, ec);
+    // the warning texts are a cache kept across sessions and areas (never downloaded twice); texts older than
+    // 2 days are dropped here
+    const auto tooOld = fs::file_time_type::clock::now() - std::chrono::hours(48);
     for (fs::directory_iterator it(tdir, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->path().extension() != ".txt") continue;
+        std::error_code e2;
+        if (fs::last_write_time(it->path(), e2) < tooOld && !e2) {
+            fs::remove(it->path(), e2);
+            continue;
+        }
         std::string t;
         if (!ReadFile(it->path().u8string(), t)) continue;
         t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());  // as Python's text mode read it
@@ -184,6 +255,10 @@ int Run(const Args& a) {
                   a.radarS, a.warnS, int(a.rangeNm), a.lat, a.lon, a.out.c_str());
     Log(b);
     double nextR = 0, nextW = 0, nextO = 0;
+    std::string warnErr;
+    double warnOkWall = 0, nextIem = 0;
+    bool warnBackup = false;
+    int iemFails = 0, outlookFails = 0;
     for (;;) {
         const double t = WallUnix();
         std::vector<std::string> errs;
@@ -203,11 +278,53 @@ int Run(const Args& a) {
         if (t >= nextR) part("national radar", [&](std::string& e) { return NationalStep(a.out, e); });
         if (t >= nextW) {
             nextW = t + a.warnS;
-            part("warnings", [&](std::string& e) { return WarningsStep(a.out, box, ws, e); });
+            // IEM first. When it fails we back off (next try after 2, then 5, then every 10 minutes, one attempt
+            // each, no quick retry) so a struggling IEM is not hammered; from the 2nd failure in a row the backup
+            // source (Esri) gives the warnings until IEM answers again.
+            bool ok = false;
+            const bool tryIem = !a.backupOnly && t >= nextIem;
+            if (tryIem) {
+                ws.iemTries = iemFails ? 1 : 2;
+                ok = part("warnings", [&](std::string& e) { return WarningsStep(a.out, box, ws, e); });
+                if (ok) {
+                    if (warnBackup || iemFails) Log("warnings: IEM answers again - back to the main source");
+                    warnBackup = false;
+                    iemFails = 0;
+                    nextIem = 0;
+                    ws.backup = BackupState{};
+                } else {
+                    warnErr = errs.back();
+                    errs.pop_back();  // logged here with the back-off (not again as "ERROR", e.g. when the backup works)
+                    static const double kBack[] = {120, 300, 600};
+                    const double wait = kBack[std::min(++iemFails, 3) - 1];
+                    nextIem = t + wait;
+                    char lb[128];
+                    std::snprintf(lb, sizeof lb, "warnings: IEM failed (%d in a row) - next try in %.0f min: ", iemFails, wait / 60);
+                    Log(lb + warnErr);
+                    if (!warnBackup && iemFails >= 2) {
+                        warnBackup = true;
+                        Log("warnings: using the backup source (Esri) until IEM answers");
+                    }
+                }
+            }
+            if (!ok && (warnBackup || a.backupOnly)) {
+                warnBackup = true;
+                if (part("warnings (backup)", [&](std::string& e) { return BackupWarningsStep(a.out, box, ws, e); })) ok = true;
+                else warnErr = errs.back();  // the backup failed too
+            }
+            if (ok) {
+                warnErr.clear();
+                warnOkWall = WallUnix();
+            }
         }
         if (t >= nextO) {
             nextO = t + a.outlookS;
-            if (!part("outlook", [&](std::string& e) { return OutlookStep(a.out, e); })) nextO = t + 300;  // retry in 5 min
+            if (part("outlook", [&](std::string& e) { return OutlookStep(a.out, e); })) {
+                outlookFails = 0;
+            } else {  // back off: 5, 10, then every 30 minutes
+                static const double kBackO[] = {300, 600, 1800};
+                nextO = t + kBackO[std::min(++outlookFails, 3) - 1];
+            }
         }
         if (t >= nextR) {
             nextR = t + a.radarS;
@@ -218,7 +335,7 @@ int Run(const Args& a) {
             Log("ERROR " + e);
             all += (all.empty() ? "" : "; ") + e;
         }
-        WriteStatus(a.out, a, box, rs, ws, all);
+        WriteStatus(a.out, a, box, rs, ws, all, warnErr, warnOkWall, warnBackup);
         if (a.once) return errs.empty() ? 0 : 1;
         SleepS(2.0);
     }
@@ -233,6 +350,7 @@ int main(int argc, char** argv) {
         return rc;
     }
     if (argc == 5 && std::strcmp(argv[1], "--test-outlook") == 0) return TestOutlook(argv[2], argv[3], argv[4]);
+    if (argc == 5 && std::strcmp(argv[1], "--test-alias") == 0) return TestAlias(argv[2], argv[3], argv[4]);
 
     Args a;
     // default out: <plugin>/live next to this program's tools folder
@@ -257,6 +375,8 @@ int main(int argc, char** argv) {
         else if (k == "--parent-pid") a.parentPid = std::atol(need());
         else if (k == "--now") a.now = need();
         else if (k == "--once") a.once = true;
+        else if (k == "--backup-warnings") a.backupOnly = true;
+        else if (k == "--test-iem-down") gTestIemDownFile = fs::absolute(fs::u8path(need())).string();
         else { std::fprintf(stderr, "unknown option %s (see the top of tools/live/live_main.cpp)\n", k.c_str()); return 2; }
     }
     if (!a.haveLat || !a.haveLon) {

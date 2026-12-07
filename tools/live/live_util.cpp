@@ -24,6 +24,7 @@ namespace live {
 // ------------------------------------------------------------------ clock
 double gClockOffset = 0;
 double gClockFixed = 0;
+std::string gTestIemDownFile;
 
 double WallUnix() {
     using namespace std::chrono;

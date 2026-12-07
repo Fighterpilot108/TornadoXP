@@ -180,6 +180,15 @@ bool GetOnce(const std::string& url, const HttpOpts& o, std::string& body, std::
 bool HttpGet(const std::string& url, const HttpOpts& o, std::string& body, std::string& err) {
     for (int k = 0; k < o.tries; ++k) {
         err.clear();
+        if (!gTestIemDownFile.empty() && url.find("mesonet.agron.iastate.edu") != std::string::npos) {
+            if (FILE* f = std::fopen(gTestIemDownFile.c_str(), "rb")) {  // test: IEM "down", nothing sent
+                std::fclose(f);
+                err = "test: IEM blocked (--test-iem-down)";
+                if (k == o.tries - 1) break;
+                Log("  retry " + std::to_string(k + 1) + " after error: " + err);
+                continue;
+            }
+        }
         if (GetOnce(url, o, body, err)) {
             SleepS(o.pauseAfterS);
             return true;

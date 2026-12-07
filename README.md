@@ -111,7 +111,7 @@ brain cycling and more.
 
 ## Data sources
 
-- Tornado warnings: Iowa Environmental Mesonet (IEM), Iowa State University.
+- Tornado warnings: Iowa Environmental Mesonet (IEM), Iowa State University. If IEM fails twice in a row (about 2 to 4 minutes), warnings come from a backup source, Esri's ArcGIS Living Atlas "NWS Watches and Warnings" layer, until IEM answers again (the Radar Station status bar says so; storm location and motion are then estimated).
 - Radar: NOAA Multi-Radar/Multi-Sensor (MRMS), via the NOAA Open Data Dissemination program on AWS.
 - Tornado outlooks: Storm Prediction Center outlooks, via IEM.
 - Roads and power lines: X-Plane's own Global Scenery.

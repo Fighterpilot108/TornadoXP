@@ -91,7 +91,7 @@ endif()
 # date. A separate program so a network hang or crash can never stall X-Plane. Windows: WinHTTP; Linux: libcurl
 # loaded at run time.
 add_executable(tornadoxp_live tools/live/live_main.cpp tools/live/live_util.cpp tools/live/live_http.cpp
-    tools/live/live_warn.cpp tools/live/live_outlook.cpp tools/live/live_radar.cpp src/radar.cpp)
+    tools/live/live_warn.cpp tools/live/live_warn_backup.cpp tools/live/live_outlook.cpp tools/live/live_radar.cpp src/radar.cpp)
 target_include_directories(tornadoxp_live PRIVATE src third_party/stb tools/live)
 set_target_properties(tornadoxp_live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools$<0:>")
 target_link_libraries(tornadoxp_live PRIVATE Threads::Threads)

@@ -1,5 +1,6 @@
 // TornadoXP live feed helper - tornado warnings from IEM (Iowa State; NOT the NWS warning system).
-// The last 3 hours of tornado warning products with every update (sbw_interval), each new product's text once
+// The last hour of tornado warning products with every update (sbw_interval; products seen earlier are kept until
+// an hour after they end, so a long warning never drops out of the window), each new product's text once
 // (at most 1 request per second), tags from the text -> warnings/events.geojson + warnings/nwstext/<id>.txt.
 // Same as livefeed.py Live.warnings() with radarscen.py segment_for / tags_from / centroid.
 #include "live.h"
@@ -203,12 +204,12 @@ void WriteFarWarnings(const std::string& out, const std::vector<const JVal*>& fa
 }
 
 bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err) {
-    const double end = NowUnix(), begin = end - 3 * 3600.0;
+    const double end = NowUnix(), begin = end - 3600.0;
     const std::string url = std::string(kIem) + "/api/1/vtec/sbw_interval.geojson?" +
                             UrlEncode({{"begints", Iso(begin)}, {"endts", Iso(end + 300)}, {"only_new", "false"}});
     HttpOpts ho;
     ho.userAgent = kUa;
-    ho.tries = 2;
+    ho.tries = st.iemTries;
     std::string body;
     if (!HttpGet(url, ho, body, err)) return false;
     JVal j;
@@ -230,6 +231,17 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
             JSet(mp, "coordinates", coords);
             g = mp;
         }
+        st.known[p["product_id"].str()] = f;
+    }
+    // everything seen, minus products that ended more than an hour ago
+    for (auto it = st.known.begin(); it != st.known.end();) {
+        double pe;
+        if (ParseIso(it->second["properties"]["utc_polygon_end"].str(), pe) && pe < begin) it = st.known.erase(it);
+        else ++it;
+    }
+    for (auto& kv : st.known) {
+        const JVal& f = kv.second;
+        const JVal& g = f["geometry"];
         double la, lo;
         if (!Centroid(g, la, lo)) continue;
         if (box.latS <= la && la <= box.latN && box.lonW <= lo && lo <= box.lonE) rows.push_back(&f);
@@ -242,6 +254,32 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
         if (ka != kb) return ka < kb;
         return pa["product_id"].str() < pb["product_id"].str();
     });
+
+    // back from the backup source: IEM's copy of a warning the backup had = the same warning (office + overlapping
+    // area, matched once per event, on its newest polygon) -> it keeps the backup number for the plugin
+    if (!st.backup.events.empty()) {
+        std::map<std::string, const JVal*> newest;
+        for (const JVal* fp : rows) {
+            const JVal& p = (*fp)["properties"];
+            newest[p["wfo"].str() + std::to_string(int(p["eventid"].num()))] = fp;  // rows are oldest first
+        }
+        for (const auto& kv : newest) {
+            if (st.alias.count(kv.first)) continue;
+            const JVal& p = (*kv.second)["properties"];
+            const JVal& ring = (*kv.second)["geometry"]["coordinates"][size_t(0)][size_t(0)];
+            std::vector<BackupPt> r;
+            for (size_t k = 0; k + 1 < ring.size(); ++k) r.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
+            double iss = 0;
+            ParseIso(p["utc_issue"].str(), iss);
+            if (const int id = BackupMatch(st.backup, p["wfo"].str(), r, iss)) {
+                st.alias[kv.first] = id;
+                char b[128];
+                std::snprintf(b, sizeof b, "TOR %s #%d is the warning the backup source had as %d (same warning, not new)",
+                              p["wfo"].str().c_str(), int(p["eventid"].num()), id);
+                Log(b);
+            }
+        }
+    }
 
     const std::string tdir = (fs::u8path(out) / "warnings" / "nwstext").u8string();
     HttpOpts to;
@@ -286,6 +324,10 @@ bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::st
         JVal props = JObj();
         JSet(props, "wfo", JStr(wfo));
         JSet(props, "eventid", p["eventid"]);
+        {
+            auto al = st.alias.find(wfo + std::to_string(eventid));
+            if (al != st.alias.end()) JSet(props, "alias_eventid", JNum(al->second));
+        }
         JSet(props, "phenomena", JStr("TO"));
         JSet(props, "significance", JStr("W"));
         JSet(props, "status", p["status"]);

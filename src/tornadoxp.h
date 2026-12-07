@@ -60,6 +60,7 @@ struct UserSettings {
     bool freeze = false;         // freeze the aircraft while watching
     bool dark = false;           // Radar Station dark mode and its scope layers / range
     bool showRadar = true, showCounties = true, showWarnings = true, showTowns = true, showRings = true;
+    bool showCancelled = true;   // cancelled warnings: dark grey outlines until their planned end
     int  rangeIdx = 2;           // 25 / 50 / 100 / 250 NM
     int  ackVersion = 0;         // disclaimer acknowledged (kDisclaimerVersion)
 };
@@ -214,6 +215,10 @@ bool   FeedStartScenario(const std::string& dir);  // historical scenario: real 
 bool   FeedScenario();               // a historical scenario (or live mode) is playing
 bool   FeedStartLive(const std::string& dir);  // live mode: <plugin>/live/ kept up to date by the live feed helper
 bool   FeedLive();                   // live mode is on
+std::string WarnNum(const FeedWarning& w);  // "#12", or "(backup)" (backup source numbers)
+const std::vector<FeedWarning>& FeedCancelledWarnings();  // scenario/live: cancelled early, until their planned end
+bool   FeedLiveWarningsDown();       // live: the warnings source cannot be reached (helper keeps retrying)
+bool   FeedLiveWarningsBackup();     // live: IEM down, warnings come from the backup source (Esri)
 std::string FeedScenarioName();      // the playing scenario's folder name ("LIVE" in live mode)
 void   RadarWinShow();                // radarwin.cpp: the Radar Station window (end-user UI)
 void   RadarWinToggle();

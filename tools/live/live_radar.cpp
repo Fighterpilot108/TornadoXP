@@ -150,7 +150,9 @@ void RadarResume(const std::string& out, const Box& box, RadarState& st) {
     if (!same) {
         std::error_code ec;
         fs::remove_all(rdir, ec);
-        fs::remove_all(fs::u8path(out) / "warnings", ec);
+        // the warnings of the old area go, but not warnings/nwstext: the texts are a cache (never downloaded twice)
+        fs::remove(fs::u8path(out) / "warnings" / "events.geojson", ec);
+        fs::remove(fs::u8path(out) / "warnings" / "national.json", ec);
         char b[160];
         std::snprintf(b, sizeof b, "new live folder for box lat %.2f..%.2f lon %.2f..%.2f", box.latS, box.latN, box.lonW, box.lonE);
         Log(b);
@@ -185,6 +187,7 @@ void RadarResume(const std::string& out, const Box& box, RadarState& st) {
         }
         st.prod.push_back(rp);
     }
+    st.dirty = true;  // rewrite index.json in the first round: the plugin waits for a fresh one at start
     Log("resuming the live folder (same box): " + std::to_string(RadarScans(st)) + " reflectivity scans kept");
 }
 

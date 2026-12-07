@@ -71,7 +71,7 @@ int Rank(const FeedWarning& w) {
            (w.damageTag == "CATASTROPHIC" || w.emergency ? 4 : 0);
 }
 std::string Label(const FeedWarning& w) {
-    std::string s = w.wfo + " #" + std::to_string(w.eventId);
+    std::string s = w.wfo + " " + WarnNum(w);
     if (w.emergency) s += " tornado emergency";
     else if (w.damageTag == "CATASTROPHIC") s += " catastrophic";
     else if (w.damageTag == "CONSIDERABLE") s += " considerable";

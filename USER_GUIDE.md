@@ -109,11 +109,14 @@ X-Plane's clouds from the radar, and tornadoes come down when tornado warnings a
   - Dashed red outlines are **OUT OF RANGE** tornado warnings: warnings in force anywhere else in the US, beyond
     your live range. They are shown for information only: they are not in the warning list, and they don't make
     storms, tornadoes, radio warnings or sirens.
+  - Dark grey outlines are **CANCELLED** tornado warnings: warnings the weather office cancelled early. Each one
+    stays on the scope until the time it would have ended, then disappears. Cancelled warnings are not in the
+    warning list, and they don't make storms, tornadoes, radio warnings or sirens.
   - Radar shows across the whole US in live mode: in full detail within your live range, and in a little less
     detail beyond it, so you can drag the scope anywhere.
 - **Range** - 25, 50, 100 or 250 NM from your aircraft to the edge of the scope. You can also use the mouse wheel
   over the scope. Drag the scope to look around; **Center on aircraft** brings it back.
-- **Show on scope** - turn radar, county lines, warnings, town names and range rings on or off.
+- **Show on scope** - turn radar, county lines, warnings, cancelled warnings, town names and range rings on or off.
 - **Spawn at airport** - move your aircraft to an airport picked on the map:
   1. Right-click anywhere on the scope. The box shows the closest airport to that spot and the closest airport with
      a paved runway, each with its runway surface and length. Both are marked on the scope.
@@ -131,6 +134,14 @@ X-Plane's clouds from the radar, and tornadoes come down when tornado warnings a
 - **Weather radio** - if radio warnings are on (see [Settings](#5-settings)), a computer voice reads new warnings
   near you. **Replay** reads the last one again, **Skip** moves to the next one waiting, and **Stop** silences the
   current reading (new warnings are still read).
+- **Status bar** - at the bottom. If the warnings source can't be reached, it says **WARNINGS SOURCE UNREACHABLE
+  (retrying)** and the warning list says so too. After the second failed try (about 2 to 4 minutes), TornadoXP
+  switches to a backup source (Esri's copy of the NWS alerts) and the status bar says **warnings via backup
+  source**. Backup warnings show **(backup)** instead of a warning number, and their storm location and motion are
+  estimated from the warning text. To go easy on the main source, TornadoXP tries it again after 5 minutes, then
+  every 10 minutes, and switches back as soon as it answers. A warning already on the scope stays the same
+  warning when the source switches back: it is not announced again, and it changes from **(backup)** to its real
+  number.
 
 ### Stopping
 

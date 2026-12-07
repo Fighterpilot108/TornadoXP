@@ -8,6 +8,7 @@
 #include "json.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,8 @@ using tx::JVal;
 // ---------- clock (UTC, unix seconds). --now shifts it for tests: real time + offset.
 extern double gClockOffset;
 extern double gClockFixed;              // > 0: --now with --once, the clock stands still
+// test only (--test-iem-down <file>): while that file exists every IEM request fails at once, no network
+extern std::string gTestIemDownFile;
 double NowUnix();                       // the feed's "now"
 double WallUnix();                      // real wall clock (status.json "wall")
 std::string Iso(double t);              // 2026-04-24T01:00:00Z
@@ -71,12 +74,43 @@ double RoundFmt(double v, const char* fmt);  // value as printf(fmt) would show 
 // ---------- the three parts; each returns false with err set (the feed keeps running)
 struct Box { double latS = 0, latN = 0, lonW = 0, lonE = 0; };
 
+// backup warnings (live_warn_backup.cpp): our own event numbers, the products made so far
+struct BackupPt { double lat, lon; };
+constexpr int kBackupBase = 90000;  // backup event numbers are kBackupBase + n (the plugin shows "(backup)")
+struct BackupEvent {
+    std::string wfo, uid;         // office; the layer's id of the newest product
+    int eventid = 0;
+    double issue = 0, end = 0, lat = 0, lon = 0;
+    std::vector<BackupPt> ring;
+    bool inBox = false, closed = false;
+    int missing = 0;              // rounds in a row not listed
+    std::vector<JVal> products;   // events.geojson features
+};
+struct BackupState {
+    std::vector<BackupEvent> events;
+    std::map<std::string, int> byUid;  // product id -> event index
+    int counter = 0;
+};
+
 struct WarnState {
     std::vector<std::pair<std::string, std::string>> texts;  // product id -> text (cache, also on disk)
+    BackupState backup;
+    std::map<std::string, JVal> known;  // IEM products seen (product id -> feature), kept until an hour after they end
+    int iemTries = 2;                   // 1 while IEM is failing (back-off, no quick retry)
+    // IEM event (office + number, "GSP16") -> the backup event number it continues: when IEM answers again, its copy
+    // of a warning the backup source had keeps the backup's number as "alias_eventid" (the plugin's key), so it is
+    // not a second, new warning. Kept for the session.
+    std::map<std::string, int> alias;
     std::string lastJson;                                    // last events.geojson written
     int active = 0;                                          // tor_active for status.json
 };
 bool WarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err);
+// the same files from the backup source (Esri), while IEM cannot be reached
+bool BackupWarningsStep(const std::string& out, const Box& box, WarnState& st, std::string& err);
+// the backup event (its number, 0 if none) a warning of this office and polygon (outer ring) is the same as
+// (issue: the IEM warning's issue time; a backup event that ended before it is a different warning)
+int BackupMatch(const BackupState& b, const std::string& wfo, const std::vector<BackupPt>& ring, double issue);
+void WriteFarWarnings(const std::string& out, const std::vector<const JVal*>& far, double now);
 // text tags, as radarscen.py segment_for + tags_from (exposed for the T1 test)
 std::string SegmentFor(const std::string& text, const std::string& wfo, int eventid);
 JVal TagsFrom(const std::string& seg);

@@ -200,7 +200,7 @@ enum Id {
     kTRings, kDarkMode, kR25, kR50, kR100, kR250, kCenter, kReplay, kSkip, kRStop, kRadioOn, kBrain0, kBrain1,
     kBrain2, kShowText, kTTowns, kAck, kShowDisc, kWin0, kWin1, kWin2, kRad25, kRad50, kRad100, kRad250, kRadAll,
     kLive100, kLive250, kSirensOn, kRoarOn, kWindsOn, kFreeze, kTabScen, kComboBtn, kApUp, kApDown, kStepBack, kLoopPlay,
-    kStepFwd, kPlayScen, kPickAny, kPickPaved, kPvZoom0, kPvZoom1, kPvZoom2, kPvZoom3, kSpawnAny, kSpawnPaved, kSpawn, kRow0 = 100, kApRow0 = 300, kScenRow0 = 600
+    kStepFwd, kPlayScen, kPickAny, kPickPaved, kPvZoom0, kPvZoom1, kPvZoom2, kPvZoom3, kSpawnAny, kSpawnPaved, kSpawn, kTCancelled, kRow0 = 100, kApRow0 = 300, kScenRow0 = 600
 };
 
 struct TextItem {
@@ -634,15 +634,17 @@ void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string
         Btn(kLeftX + 10, kTop + 20, kLeftW - 20, 30, kGoLive, "Go Live", FeedLive());
         Btn(kLeftX + 10, kTop + 58, kLeftW - 20, 30, kStop, "Stop", false);
         Text(kLeftX + 12, kTop + 100, FeedScenario() && !FeedLive() ? "Scenario playing" : "Scenarios: see the tab", t.note);
-        GroupBox(kLeftX, kTop + 146, kLeftW, 212, "Show on scope");
-        Btn(kLeftX + 10, kTop + 166, kLeftW - 20, 30, kTRadar, "Toggle Radar", gSettings.showRadar);
-        Btn(kLeftX + 10, kTop + 204, kLeftW - 20, 30, kTCounties, "Toggle County Lines", gSettings.showCounties);
-        Btn(kLeftX + 10, kTop + 242, kLeftW - 20, 30, kTWarnings, "Toggle Warnings", gSettings.showWarnings);
-        Btn(kLeftX + 10, kTop + 280, kLeftW - 20, 30, kTTowns, "Toggle Town Names", gSettings.showTowns);
-        Btn(kLeftX + 10, kTop + 318, kLeftW - 20, 30, kTRings, "Toggle Range Rings", gSettings.showRings);
-        BuildSpawnBox(kTop + 368);
-        GroupBox(kLeftX, kTop + 550, kLeftW, 60, "Display");
-        Btn(kLeftX + 10, kTop + 570, kLeftW - 20, 30, kDarkMode, "Dark Mode", gSettings.dark);
+        // 6 toggles, 28 high every 34 px (was 5 at 30 / 38: room for "Toggle Cancelled" above the status bar)
+        GroupBox(kLeftX, kTop + 146, kLeftW, 226, "Show on scope");
+        Btn(kLeftX + 10, kTop + 164, kLeftW - 20, 28, kTRadar, "Toggle Radar", gSettings.showRadar);
+        Btn(kLeftX + 10, kTop + 198, kLeftW - 20, 28, kTCounties, "Toggle County Lines", gSettings.showCounties);
+        Btn(kLeftX + 10, kTop + 232, kLeftW - 20, 28, kTWarnings, "Toggle Warnings", gSettings.showWarnings);
+        Btn(kLeftX + 10, kTop + 266, kLeftW - 20, 28, kTCancelled, "Toggle Cancelled", gSettings.showCancelled);
+        Btn(kLeftX + 10, kTop + 300, kLeftW - 20, 28, kTTowns, "Toggle Town Names", gSettings.showTowns);
+        Btn(kLeftX + 10, kTop + 334, kLeftW - 20, 28, kTRings, "Toggle Range Rings", gSettings.showRings);
+        BuildSpawnBox(kTop + 380);
+        GroupBox(kLeftX, kTop + 560, kLeftW, 56, "Display");
+        Btn(kLeftX + 10, kTop + 578, kLeftW - 20, 28, kDarkMode, "Dark Mode", gSettings.dark);
         // scope well
         Sunk(sChrome, kScopeX - 2, kScopeY - 2, kScope + 4, kScope + 4, t, C(0, 0, 0));
         // legend
@@ -687,6 +689,13 @@ void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string
             for (int j = 0; j < 18; ++j)
                 if (j % 6 < 4) sChrome.Fill(kLegX, y + j, 2, 1, C(255, 32, 32)), sChrome.Fill(kLegX + 20, y + j, 2, 1, C(255, 32, 32));
             Text(kLegX + 28, y + 2, "OUT OF RANGE", t.text);
+            y += 24;
+        }
+        {  // cancelled early: a dark grey outline, no fill
+            const u32 g = C(110, 110, 110);
+            sChrome.Fill(kLegX, y, 22, 2, g), sChrome.Fill(kLegX, y + 16, 22, 2, g);
+            sChrome.Fill(kLegX, y, 2, 18, g), sChrome.Fill(kLegX + 20, y, 2, 18, g);
+            Text(kLegX + 28, y + 2, "CANCELLED", t.text);
             y += 24;
         }
 
@@ -877,6 +886,15 @@ void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, c
                 }
                 phase += len;
             }
+        }
+    }
+    if (gSettings.showCancelled) {  // cancelled early: dark grey outline until the time it would have ended
+        for (const FeedWarning& w : FeedCancelledWarnings()) {
+            std::vector<std::pair<double, double>> p;
+            for (const LatLon& q : w.poly) p.push_back({v.X(q.second), v.Y(q.first)});
+            for (size_t k = 0; k < p.size(); ++k)
+                sScopeSurf.Line(p[k].first, p[k].second, p[(k + 1) % p.size()].first, p[(k + 1) % p.size()].second,
+                                C(110, 110, 110), 2);
         }
     }
     if (gSettings.showWarnings) {
@@ -1175,7 +1193,7 @@ void Draw(XPLMWindowID win, void*) {
                              std::to_string(sApScroll) + "," + std::to_string(sComboOpen) + "," + std::to_string(sLoopPlay) + "," +
                              std::to_string(sPickSerial) + "," + std::to_string(sPvZoom) + "," +
                              std::to_string(sSpawnSerial) + std::to_string(sSpawn.usePaved) + std::to_string(sPendLive) +
-                             std::to_string(sPendScen.empty());
+                             std::to_string(sPendScen.empty()) + std::to_string(g.showCancelled);
     if (sChromeKey != ckey || sChromeTex.id == 0) {
         sChromeKey = ckey;
         BuildChrome(warns, sSel);
@@ -1200,6 +1218,8 @@ void Draw(XPLMWindowID win, void*) {
                            std::to_string(gSettings.showTowns) + "|" + std::to_string(sFarSerial) + "," + std::to_string(sSpawnSerial) + std::to_string(sSpawn.usePaved) + "|" +
                            std::to_string(int(v.X(acLon))) + "," + std::to_string(int(v.Y(acLat))) + "," + std::to_string(int(hdg / 3));
         for (const FeedWarning* w : warns) okey += w->key + w->productId;
+        okey += "|c" + std::to_string(gSettings.showCancelled);
+        for (const FeedWarning& w : FeedCancelledWarnings()) okey += w.key;
         if (okey != sOverKey) {
             sOverKey = okey;
             BuildOverlay(View{lastLat, lastLon, v.ppLat, v.ppLon}, warns, sSel, flashOn, acLat, acLon, hdg);
@@ -1227,7 +1247,7 @@ void Draw(XPLMWindowID win, void*) {
             if (w->key == sSel) sel = w;
         const int tw = kRightW - 24;
         if (sel) {
-            DrawStr(l, t, {kRightX + 12, kTop + 20, Fit("Tornado Warning " + sel->wfo + " #" + std::to_string(sel->eventId), tw), th.text, true});
+            DrawStr(l, t, {kRightX + 12, kTop + 20, Fit("Tornado Warning " + sel->wfo + " " + WarnNum(*sel), tw), th.text, true});
             DrawStr(l, t, {kRightX + 12, kTop + 38, Fit(sel->area.empty() ? "(counties not given)" : PrettyArea(sel->area), tw), th.text});
             std::string mot = sel->haveMotion ? "storm moving from " + std::to_string(int(std::lround(sel->dirFrom))) + " at " +
                                                     std::to_string(int(std::lround(sel->speedKt))) + " kt"
@@ -1250,11 +1270,12 @@ void Draw(XPLMWindowID win, void*) {
         const int rows = std::min<int>(int(warns.size()), kMaxRows);
         for (int i = 0; i < rows; ++i) {
             const FeedWarning* w = warns[size_t(i)];
-            std::string label = w->wfo + " #" + std::to_string(w->eventId) + "  " + PrettyArea(w->area) + "  -" + HhMm(w->expire);
+            std::string label = w->wfo + " " + WarnNum(*w) + "  " + PrettyArea(w->area) + "  -" + HhMm(w->expire);
             if (Hot(*w)) label += "  [OBSERVED]";
             DrawStr(l, t, {kRightX + 18, kListY + 27 + i * 22, Fit(label, kRightW - 36), w->key == sSel ? th.selText : th.wellText});
         }
-        if (warns.empty()) DrawStr(l, t, {kRightX + 18, kListY + 27, "None", th.note});
+        if (warns.empty())
+            DrawStr(l, t, {kRightX + 18, kListY + 27, Fit(FeedLiveWarningsDown() ? "Warnings source unreachable - retrying every minute" : "None", kW - kRightX - 40), th.note});
         if (int(warns.size()) > kMaxRows) DrawStr(l, t, {kRightX + 12, kListY + 30 + kMaxRows * 22 + 6, "+" + std::to_string(warns.size() - kMaxRows) + " more", th.note});
         // radio
         const int listH = std::max(1, rows) * 22 + 8;
@@ -1266,7 +1287,7 @@ void Draw(XPLMWindowID win, void*) {
             for (const FeedWarning* w : warns)
                 if (w->key == key) rw = w;
             if (rw) {
-                DrawStr(l, t, {kRightX + 12, ry + 50, Fit("Now reading: Tornado Warning " + rw->wfo + " #" + std::to_string(rw->eventId), tw), th.text});
+                DrawStr(l, t, {kRightX + 12, ry + 50, Fit("Now reading: Tornado Warning " + rw->wfo + " " + WarnNum(*rw), tw), th.text});
                 DrawStr(l, t, {kRightX + 12, ry + 66, Fit(PrettyArea(rw->area) + ", until " + HhMm(rw->expire), tw), th.text});
             } else {
                 DrawStr(l, t, {kRightX + 12, ry + 50, Fit(RadioDescribe(), tw), th.note});
@@ -1283,6 +1304,8 @@ void Draw(XPLMWindowID win, void*) {
     // status bar
     std::string st = FeedLive() ? "Live feed running" : FeedScenario() ? "Scenario: " + FeedScenarioName() : "No feed - Go Live or Play Scenario";
     if (haveFrame) st += " - radar " + HhMm(sFrame.t);
+    if (FeedLiveWarningsDown()) st += " - WARNINGS SOURCE UNREACHABLE (retrying)";
+    else if (FeedLiveWarningsBackup()) st += " - warnings via backup source (IEM down)";
     if (!DrawLoading(l, t)) DrawStr(l, t, {10, kH - 24, Fit(st, kW - 280), th.text});
     DrawStr(l, t, {kW - 4 - 250, kH - 24, std::to_string(warns.size()) + " TOR warning" + (warns.size() == 1 ? "" : "s"), th.text});
     DrawStr(l, t, {kW - 4 - 86, kH - 24, HhMm(now), th.text});
@@ -1391,6 +1414,7 @@ void Press(int id, const std::vector<const FeedWarning*>& warns) {
         case kTCounties: gSettings.showCounties = !gSettings.showCounties; break;
         case kTWarnings: gSettings.showWarnings = !gSettings.showWarnings; break;
         case kTRings: gSettings.showRings = !gSettings.showRings; break;
+        case kTCancelled: gSettings.showCancelled = !gSettings.showCancelled; break;
         case kDarkMode: gSettings.dark = !gSettings.dark; break;
         case kR25: case kR50: case kR100: case kR250: gSettings.rangeIdx = id - kR25; break;
         case kCenter: sPanLat = sPanLon = 0; break;
@@ -1682,7 +1706,7 @@ int TextRows() { return (kTBoxH - 10) / (MonoH() + 2); }
 
 void LoadText(const FeedWarning& w) {
     sTextPid = w.productId;
-    sTextTitle = "Tornado Warning " + w.wfo + " #" + std::to_string(w.eventId);
+    sTextTitle = "Tornado Warning " + w.wfo + " " + WarnNum(w);
     sTextLines.clear();
     sTextScroll = 0;
     std::string text = FeedProductText(w.productId);

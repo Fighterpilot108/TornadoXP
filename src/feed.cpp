@@ -17,10 +17,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -35,6 +37,7 @@ struct Motion { double time = 0, lat = 0, lon = 0; float dirFrom = 0, kt = 0; };
 bool sRunning = false;
 float sPollT = 0;
 std::vector<FeedWarning> sWarn;
+std::vector<FeedWarning> sCancel;  // scenario / live: warnings cancelled early, until their original end (display only)
 std::vector<TruthStorm> sTruth;
 std::map<std::string, Motion> sMotion;  // product id -> its TIME...MOT...LOC (read once)
 std::map<std::string, fs::file_time_type> sStamp;
@@ -71,6 +74,8 @@ float sLiveT = 0;
 double sLiveWall = 0, sLiveRadar = 0;  // the live helper's last write (wall clock) and newest radar scan
 int sLiveTor = 0;
 std::string sLiveErr;
+bool sLiveWarnBackup = false;  // status.json warnings_source "backup": IEM down, warnings from Esri
+std::string sLiveWarnErr;  // status.json warnings_error: the warnings source is failing (kept until it works again)
 bool sClockWarned = false;
 
 // X-Plane's UTC time (date from the local date; the year is the scenario's: X-Plane has no year dataref)
@@ -259,8 +264,10 @@ void ScenarioActive(double now) {
     for (const ScenProduct& p : sScen)
         if (p.w.polyBegin <= now && now < p.polyEnd) cur[p.w.key] = &p;
     sWarn.clear();
+    sCancel.clear();
     for (const auto& kv : cur)
-        if (kv.second->w.status != "CAN" && kv.second->w.status != "EXP") sWarn.push_back(kv.second->w);
+        if (kv.second->w.status == "CAN") sCancel.push_back(kv.second->w);  // until the time it would have ended
+        else if (kv.second->w.status != "EXP") sWarn.push_back(kv.second->w);
     MergeManual();
 }
 }  // namespace
@@ -301,6 +308,7 @@ void FeedStart() {
     sRunning = true;
     sPollT = 1e9f;  // read at once
     sWarn.clear();
+    sCancel.clear();
     sTruth.clear();
     sMotion.clear();
     sStamp.clear();
@@ -327,6 +335,52 @@ int YearOf(double t) {
     if (Jan1(y) > t) --y;
     if (Jan1(y + 1) <= t) ++y;
     return y;
+}
+
+// The end time in a product's VTEC line for this event ("/O.CON.KGSP.TO.W.0016.000000T0000Z-261207T0330Z/"), 0 if none
+double VtecEnd(const std::string& text, const std::string& wfo, int eventId) {
+    char tail[48];
+    std::snprintf(tail, sizeof tail, ".K%s.TO.W.%04d.", wfo.c_str(), eventId);
+    for (size_t p = text.find(tail); p != std::string::npos; p = text.find(tail, p + 1)) {
+        const size_t dash = text.find('-', p);
+        if (dash == std::string::npos || dash > p + std::strlen(tail) + 14) continue;
+        int y, mo, d, h, mi;
+        char z = 0;
+        if (std::sscanf(text.c_str() + dash + 1, "%2d%2d%2dT%2d%2d%c", &y, &mo, &d, &h, &mi, &z) != 6 || z != 'Z' || y == 0) continue;
+        char iso[32];
+        std::snprintf(iso, sizeof iso, "20%02d-%02d-%02dT%02d:%02d:00Z", y, mo, d, h, mi);
+        return ParseIso(iso);
+    }
+    return 0;
+}
+
+std::set<std::string> sLogCancels;  // cancellations already logged (events.geojson is re-read every update)
+// Warnings cancelled early: IEM lists no CAN product for them; it cuts the warning's expire time (and its last
+// polygon) to the cancel time instead. The product's own VTEC line still has the planned end, so expire well before
+// that = cancelled. A closing CAN product is added (from the cancel time to the planned end): the warning stops, and
+// the Radar Station draws it as cancelled until then. The backup source writes its own CAN products.
+void AddCancels(const fs::path& textDir) {
+    std::map<std::string, size_t> last;  // key -> its newest product
+    for (size_t i = 0; i < sScen.size(); ++i) {
+        auto it = last.find(sScen[i].w.key);
+        if (it == last.end() || sScen[it->second].w.polyBegin <= sScen[i].w.polyBegin) last[sScen[i].w.key] = i;
+    }
+    std::vector<ScenProduct> add;
+    for (const auto& kv : last) {
+        const ScenProduct& p = sScen[kv.second];
+        if (p.w.status == "CAN" || p.w.status == "EXP") continue;
+        const double planned = VtecEnd(ReadFile(textDir / (p.w.productId + ".txt")), p.w.wfo, p.w.eventId);
+        if (planned <= 0 || p.w.expire >= planned - 60 || p.polyEnd > p.w.expire + 60) continue;
+        ScenProduct c = p;
+        c.w.status = "CAN";
+        c.w.polyBegin = p.polyEnd;
+        c.polyEnd = planned;
+        c.w.expire = planned;
+        if (sLogCancels.insert(kv.first).second)
+            Log("Feed: TOR " + kv.first + " was cancelled at " + HhMmZ(p.polyEnd) + " (planned until " + HhMmZ(planned) + ")");
+        add.push_back(std::move(c));
+    }
+    for (ScenProduct& c : add) sScen.push_back(std::move(c));
 }
 
 // a scenario's warnings/events.geojson (radarscen.py / the live feed helper) -> sScen, sScenStart, sScenEnd
@@ -356,7 +410,10 @@ bool LoadEvents(const fs::path& file) {
         w.emergency = pr["is_emergency"].truthy();
         w.area = pr["locations"].str("");
         const int year = 1970 + int(w.issue / 31556952.0);
-        w.key = w.wfo + ".TO.W." + std::to_string(w.eventId) + "." + std::to_string(year);
+        // live: IEM's copy of a warning the backup source had while IEM was down carries the backup number
+        // (alias_eventid) - same key, so it stays the same warning for storms, radio and sirens (shown as IEM's #)
+        const int alias = int(pr["alias_eventid"].num(0));
+        w.key = w.wfo + ".TO.W." + std::to_string(alias > 0 ? alias : w.eventId) + "." + std::to_string(year);
         const JVal& g = feats[i]["geometry"];
         const JVal& ring = g["type"].str() == "Polygon" ? g["coordinates"][size_t(0)] : g["coordinates"][size_t(0)][size_t(0)];
         for (size_t k = 0; k < ring.size(); ++k) w.poly.push_back({ring[k][size_t(1)].num(), ring[k][size_t(0)].num()});
@@ -378,6 +435,7 @@ bool LoadEvents(const fs::path& file) {
         sScenEnd = std::max(sScenEnd, p.polyEnd);
         sScen.push_back(std::move(p));
     }
+    AddCancels(file.parent_path() / "nwstext");
     return true;
 }
 
@@ -393,6 +451,12 @@ void ReadLiveStatus() {
     const std::string err = j["error"].str();
     if (!err.empty() && err != sLiveErr) Log("Live feed error: " + err);
     sLiveErr = err;
+    const std::string werr = j["warnings_error"].str();
+    if (werr.empty() && !sLiveWarnErr.empty()) Log("Live feed: the warnings source works again");
+    sLiveWarnErr = werr;
+    const bool bk = j["warnings_source"].str() == "backup";
+    if (bk != sLiveWarnBackup) Log(bk ? "Live feed: warnings now come from the BACKUP source (IEM unreachable)" : "Live feed: warnings from the main source (IEM) again");
+    sLiveWarnBackup = bk;
 }
 }  // namespace
 
@@ -407,6 +471,8 @@ bool FeedStartLive(const std::string& dir) {
     sLiveWall = sLiveRadar = 0;
     sLiveTor = 0;
     sLiveErr.clear();
+    sLiveWarnErr.clear();
+    sLiveWarnBackup = false;
     sClockWarned = false;
     sScenStart = sScenEnd = 0;
     sScenYear0 = Jan1(YearOf(WallNow()));  // X-Plane gives only the day of the year: live = this year
@@ -418,6 +484,11 @@ bool FeedStartLive(const std::string& dir) {
 }
 
 bool FeedLive() { return sRunning && sLive; }
+bool FeedLiveWarningsDown() { return sRunning && sLive && !sLiveWarnErr.empty(); }
+bool FeedLiveWarningsBackup() { return sRunning && sLive && sLiveWarnBackup && sLiveWarnErr.empty(); }
+std::string WarnNum(const FeedWarning& w) {  // "#12", or "(backup)" for the backup source's own numbers
+    return w.eventId >= 90000 ? std::string("(backup)") : "#" + std::to_string(w.eventId);
+}
 
 bool FeedStartScenario(const std::string& dir) {
     FeedStart();
@@ -456,6 +527,7 @@ void FeedStop() {
     sManual.clear();
     sManualText.clear();
     sWarn.clear();
+    sCancel.clear();
     sTruth.clear();
     sStatus = "Feed off";
     OutlookClear();
@@ -686,6 +758,7 @@ double FeedNow() {
 }
 float FeedRate() { return sHaveClock ? sRate : 1.0f; }
 const std::vector<FeedWarning>& FeedWarnings() { return sWarn; }
+const std::vector<FeedWarning>& FeedCancelledWarnings() { return sCancel; }
 const std::vector<TruthStorm>& FeedTruth() { return sTruth; }
 
 std::string FeedDescribe() {

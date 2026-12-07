@@ -17,6 +17,7 @@ Code from others, built into the plugin and its tools
 
 Data
 - Storm warnings: Iowa Environmental Mesonet (IEM), Iowa State University, https://mesonet.agron.iastate.edu
+- Backup storm warnings (only while IEM cannot be reached): Esri ArcGIS Living Atlas, "NWS Watches and Warnings" layer (NOAA, NWS, Esri).
 - Radar: NOAA Multi-Radar/Multi-Sensor (MRMS), via the NOAA Open Data Dissemination program on AWS.
 - Roads and power lines: X-Plane's own Global Scenery (read from the scenery installed with X-Plane).
 - Outdoor warning siren locations (sirens/sirens_us.txt): partly from OpenStreetMap, (c) OpenStreetMap contributors,
