@@ -6,7 +6,7 @@
 # X-Plane is never touched (build.ps1 -NoDeploy). The release folder is made fresh every time; it is only deleted
 # if it carries the marker file this script writes (.tornadoxp_release), so a folder of yours is never removed.
 param(
-    [string]$Version = "1.0.1",
+    [string]$Version = "1.1",
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) "TornadoXP_Release"),
     [switch]$SkipBuild
 )

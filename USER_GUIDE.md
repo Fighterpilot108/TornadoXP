@@ -1,6 +1,6 @@
 # TornadoXP User Guide
 
-Version 1.0
+Version 1.1
 
 This guide shows you how to install TornadoXP, go live with real weather, play a recorded tornado day, and set
 TornadoXP up the way you like.
@@ -158,7 +158,7 @@ the next minute or two.
 Scenarios are real tornado days, recorded from archived radar and warnings, that play start to finish. They work
 offline and don't need X-Plane set to any particular date: TornadoXP sets the date and time for you.
 
-TornadoXP 1.0 comes with four days:
+TornadoXP comes with four days:
 
 - **20 June 2025** - Enderlin, North Dakota (EF5)
 - **17 April 2026** - Upper Midwest outbreak (SE Minnesota, W Wisconsin, NE Iowa)
@@ -174,6 +174,8 @@ TornadoXP 1.0 comes with four days:
 4. **Pick a start time.** The map in the middle is a preview of the day:
    - Use **< Play loop >** and the time slider under the map to move through the day. The radar, the warnings in
      force and the tornadoes that were actually reported (triangles) update as you go.
+   - The surveyed damage path of each tornado is drawn on the map, coloured by its EF rating (see the legend).
+   - Airports with a runway of 5,000 ft or more are marked on the map.
    - The date and time you will start at are shown under the map.
 5. **Pick a start airport.** There are two ways:
    - **From the list** on the left: the airports nearest the action with a runway of 3,000 ft or more. Click one to
@@ -208,6 +210,8 @@ Decides which tornado warnings produce a tornado, when, how strong, and for how 
   warnings that say a tornado has been observed always produce one.
 - **Boosted** - a higher chance of a tornado for each warning, and stronger tornadoes more often.
 - **Max** - every tornado warning produces a tornado.
+- **Historical (scenarios)** - scenarios replay the real tornadoes: each one touches down, follows its NWS-surveyed
+  damage path with its real rating, and lifts at the times the survey gives. Live mode uses Realistic.
 
 ### Window
 
@@ -233,7 +237,8 @@ A computer voice reads new tornado warnings aloud, after the alert tones. It is 
 ### Sounds
 
 - **Master volume** - all TornadoXP sounds.
-- **Outdoor warning sirens** - sirens sound in towns inside a tornado warning, heard when you are near them.
+- **Outdoor warning sirens** - sirens sound in towns inside a tornado warning, heard when you are near them. Every
+  US airport with a runway of 5,000 ft or more has a siren too (on its control tower, or beside its runway).
   **Siren volume** sets how loud.
 - **Tornado roar** - the roar of a tornado, louder the closer you get. **Roar volume** sets how loud.
 

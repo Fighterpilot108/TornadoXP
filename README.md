@@ -1,6 +1,6 @@
 # TornadoXP
 
-Version 1.0.1
+Version 1.1
 
 Severe weather and tornadoes for X-Plane 12.
 
@@ -26,15 +26,18 @@ tornadoes when tornado warnings are issued.
   debris cloud and power flashes where they cross power lines.
 - **Tornado brain** - decides which warnings produce a tornado, when, how strong and for how long, based on the SPC
   outlook and the warning's wording (radar indicated, observed, considerable, catastrophic, PDS, emergency).
+  **Historical** mode (scenarios) replays the real tornadoes along their NWS-surveyed damage paths.
 - **Radar Station** - a Win95-style radar window: reflectivity, county lines, town names, warning polygons (observed
   and stronger ones flash), range rings, pan and zoom, and the full text of each warning. In live mode the radar
   covers the whole US, and tornado warnings beyond your live range show as dashed outlines.
 - **Spawn at airport** - right-click the radar map to find the closest airport and the closest paved airport, then
   spawn your aircraft there. Works in live mode and in scenarios.
-- **Scenario picker** - preview each recorded day on a radar loop with its warnings and the tornadoes actually
-  reported, pick a start time, and pick a start airport from the list or by right-clicking the map.
-- **Sounds** - tornado roar by distance, outdoor warning sirens in warned towns across the US, and an optional
-  computer-voice weather radio that reads warnings aloud.
+- **Scenario picker** - preview each recorded day on a radar loop with its warnings, the tornadoes actually
+  reported and their surveyed damage paths (coloured by EF rating), pick a start time, and pick a start airport
+  from the list or by right-clicking the map.
+- **Airports** - airports with a runway of 5,000 ft or more are marked on the radar and scenario maps.
+- **Sounds** - tornado roar by distance, outdoor warning sirens in warned towns and at airports with a runway of
+  5,000 ft or more across the US, and an optional computer-voice weather radio that reads warnings aloud.
 - **Flight effects** - the tornado's winds act on your aircraft, from heavy turbulence to being thrown about.
 - **Map layer** - storms and warnings on X-Plane's map.
 
