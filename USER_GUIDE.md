@@ -1,6 +1,6 @@
 # TornadoXP User Guide
 
-Version 1.1
+Version 1.0.2
 
 This guide shows you how to install TornadoXP, go live with real weather, play a recorded tornado day, and set
 TornadoXP up the way you like.

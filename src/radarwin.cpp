@@ -497,7 +497,7 @@ void BuildSettings() {
     Check(24, kTop + 236, kWin1, "Popped out (own window)", g.windowMode == 1, true);
     Check(24, kTop + 262, kWin2, InVr() ? "VR" : "VR (when X-Plane is in VR)", g.windowMode == 2, true);
     GroupBox(10, kTop + 326, 410, 170, "About");
-    Text(24, kTop + 350, "TornadoXP 1.1 - not a warning system", T().text);
+    Text(24, kTop + 350, "TornadoXP 1.0.2 - not a warning system", T().text);
     Note(24, kTop + 372, 380, "Do not use for real-world safety decisions. Radar: NOAA MRMS. Warnings and outlook: IEM (Iowa State). Damage paths: NWS damage surveys. "
                               "Counties and towns: US Census Bureau. Sirens: OpenStreetMap (ODbL).");
     Btn(24, kTop + 450, 150, 30, kShowDisc, "Show disclaimer", false);

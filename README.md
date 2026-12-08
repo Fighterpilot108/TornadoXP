@@ -1,6 +1,6 @@
 # TornadoXP
 
-Version 1.1
+Version 1.0.2
 
 Severe weather and tornadoes for X-Plane 12.
 
