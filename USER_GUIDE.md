@@ -1,6 +1,6 @@
 # TornadoXP User Guide
 
-Version 1.0.2
+Version 1.0.3
 
 This guide shows you how to install TornadoXP, go live with real weather, play a recorded tornado day, and set
 TornadoXP up the way you like.
@@ -58,6 +58,13 @@ Keyboard** or **Joystick**) to show and hide it.
 The first time you open the Radar Station, a disclaimer appears. Read it and press **Acknowledge**. Live mode stays
 locked until you do. You only see it again if its text changes in a later version, or if you press **Show
 disclaimer** in Settings.
+
+### First choices
+
+Right after the disclaimer, a **Welcome to TornadoXP** box asks a few things once: the **tornado brain** for live
+mode (Realistic, Boosted or Max), whether to **mark tornadoes on the radar map**, whether the **weather radio** reads
+the warnings near you aloud, whether **tornado winds can push and throw your aircraft**, and **dark mode**. Press
+**Done** to save them. Every one of them is on the Settings tab as well, to change later.
 
 ### Tabs
 
@@ -158,8 +165,10 @@ the next minute or two.
 Scenarios are real tornado days, recorded from archived radar and warnings, that play start to finish. They work
 offline and don't need X-Plane set to any particular date: TornadoXP sets the date and time for you.
 
-TornadoXP comes with four days:
+TornadoXP comes with five days:
 
+- **31 May 2013** - El Reno, Oklahoma: the widest tornado on record, 2.6 miles. Officially rated EF3, it is replayed
+  at EF5 (mobile radar measured EF5 winds). Its radar is the older NEXRAD reflectivity mosaic, every 5 minutes.
 - **20 June 2025** - Enderlin, North Dakota (EF5)
 - **17 April 2026** - Upper Midwest outbreak (SE Minnesota, W Wisconsin, NE Iowa)
 - **23 April 2026** - Enid, Oklahoma (EF4)
@@ -171,22 +180,26 @@ TornadoXP comes with four days:
 2. Open the Radar Station and go to the **Scenarios** tab.
 3. **Pick a day** from the drop-down list in the **Scenario** box. A short description and the number of warnings
    and reported tornadoes appear under it.
-4. **Pick a start time.** The map in the middle is a preview of the day:
+4. **The quickest way: pick a quick start** in the **Quick start** box on the left. Each one starts you at a chosen
+   airport and time a few minutes before a tornado, close enough to see it (for example "The return of the EF5" at
+   Sky Haven, ND13, for the Enderlin EF5). The map jumps to that time and zooms in around the airport, and the
+   **Start** box shows the quick start. Then go to step 8. To choose your own time and airport instead, use steps 5
+   and 6 (moving the time or picking an airport on the map replaces the quick start).
+5. **Pick a start time.** The map in the middle is a preview of the day:
    - Use **< Play loop >** and the time slider under the map to move through the day. The radar, the warnings in
      force and the tornadoes that were actually reported (triangles) update as you go.
    - The surveyed damage path of each tornado is drawn on the map, coloured by its EF rating (see the legend).
    - Airports with a runway of 5,000 ft or more are marked on the map.
    - The date and time you will start at are shown under the map.
-5. **Pick a start airport.** There are two ways:
-   - **From the list** on the left: the airports nearest the action with a runway of 3,000 ft or more. Click one to
-     select it. The selected airport has a white ring on the map.
-   - **From the map**: right-click anywhere on the map (the same as on the Radar tab). The **Map pick** box shows the closest airport to that spot and
-     the closest airport with a paved runway, with each one's runway surface, length and distance. The closest one
-     is selected; click the other to use it instead. The chosen airport is highlighted in the list.
-6. **Zoom the map** if you need a closer look: the **Zoom** buttons (Full, 100, 50, 25 NM) or the mouse wheel over
-   the map. Drag the map with the left mouse button to move around while zoomed in.
-7. Check the **Start** box: it shows the airport, runway, date and time.
-8. Press **Play Scenario**.
+6. **Pick a start airport** by right-clicking anywhere on the map (the same as on the Radar tab). The **Map pick**
+   box shows the closest airport to that spot and the closest airport with a paved runway, with each one's runway
+   surface, length and distance. The closest one is selected; click the other to use it instead. The start airport
+   has a white ring on the map. If you pick none, the scenario starts at its own airport (shown in the **Start** box).
+7. **Zoom the map** if you need a closer look: the zoom buttons in the **Map** box (Full, 100, 50, 25 NM) or the
+   mouse wheel over the map. Drag the map with the left mouse button to move around while zoomed in. The **Radar**
+   button in the same box turns the radar on the map off and on, so the damage paths and reports are easier to see.
+8. Check the **Start** box: it shows the airport, runway, date and time (and the quick start, if you picked one).
+9. Press **Play Scenario**.
 
 X-Plane loads a new flight: your aircraft on the airport's longest runway (or its longest paved runway, if you
 picked the paved airport), engines running, real weather, at the chosen date and time. Once the flight has loaded,
@@ -201,17 +214,17 @@ To end a scenario, press **Stop** in the Radar tab's **Feed** box.
 Open the **Settings** tab in the Radar Station. There is no OK or Apply button: every change takes effect right
 away and is saved for next time.
 
-### Tornado brain
+### Tornado brain (live mode)
 
-Decides which tornado warnings produce a tornado, when, how strong, and for how long.
+Decides which tornado warnings produce a tornado in live mode, when, how strong, and for how long. Scenarios do not
+use this setting: they always replay the real tornadoes. Each one touches down, follows its NWS-surveyed damage path
+with its real rating, and lifts at the times the survey gives.
 
 - **Realistic** (default) - follows real tornado statistics. Most tornado warnings do not produce a tornado, and
   most tornadoes are weak. The chance is higher on days with a higher Storm Prediction Center tornado risk, and
   warnings that say a tornado has been observed always produce one.
 - **Boosted** - a higher chance of a tornado for each warning, and stronger tornadoes more often.
 - **Max** - every tornado warning produces a tornado.
-- **Historical (scenarios)** - scenarios replay the real tornadoes: each one touches down, follows its NWS-surveyed
-  damage path with its real rating, and lifts at the times the survey gives. Live mode uses Realistic.
 
 ### Window
 
@@ -252,8 +265,21 @@ A computer voice reads new tornado warnings aloud, after the alert tones. It is 
 - **Tornado winds affect the aircraft** (default on) - the tornado's winds push, lift and roll your aircraft when
   you get close: from heavy turbulence at the edge to being thrown about in the core.
 - **Wind strength** - from 0 to 300% (default 300%). Lower it if the winds are too violent for you.
-- **Freeze aircraft while watching** (default off) - holds your aircraft still while live mode or a scenario is
-  running, so you can watch the storms without flying. A frozen aircraft is not moved by tornado winds.
+
+### Aircraft changes
+
+- **Keep the scenario or live mode running** (default on) - loading another aircraft, or starting a new flight,
+  does not stop a scenario or live mode. The storms are sent to X-Plane again, which can pause the sim for a few
+  seconds. A scenario keeps running as long as X-Plane's date and time stay inside the scenario's time span (the
+  range of the time slider on the Scenarios tab). If they move outside it, or the scenario plays past its last radar
+  scan, the scenario stops and the status bar says why. Turn this off to have a new aircraft or flight stop the
+  scenario or live mode instead.
+
+### Radar map
+
+- **Mark tornadoes on the radar map** (default off) - puts a red triangle, pointing down, on the Radar tab's map
+  at each tornado on the ground, with its current rating next to it (for example EF2). The mark follows the
+  tornado and goes away when it lifts. The map's legend shows the mark while this is on.
 
 ---
 

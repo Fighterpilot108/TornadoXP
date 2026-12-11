@@ -135,6 +135,7 @@ def main():
     # 1. the headless run
     track_csv = os.path.join(ROOT, 'build', 'viz_track.csv')
     cmd = [EXE, ROOT, a.name, sc['start'], sc['end'], str(alat), str(alon), 'brain.mode=%d' % a.mode,
+           'brain.scenario_dice=1',  # the dice, not the damage paths (scenarios are historical in the plugin)
            'brain.seed=%d' % a.seed, '--track', track_csv]
     print('running', ' '.join(cmd[1:]), flush=True)
     res = subprocess.run(cmd, capture_output=True, text=True)

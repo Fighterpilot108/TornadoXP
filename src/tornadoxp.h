@@ -30,13 +30,12 @@ struct State {
     // warning feed (feed.cpp, storms.cpp, map.cpp)
     bool  feedMode = false;     // storms and tornadoes come from the warning feed (else: the manual preview tornado)
     bool  radarMode = false;    // feed mode with a historical scenario: storms come from radar, warnings attach to them
-    bool  freezeAircraft = false; // preview/feed cameras park the aircraft (override_planepath); off so winds move it
     bool  mapFullLabels = false;  // map: all label lines (else the first three)
     bool  mapTruth = true;        // map: simulator truth markers (test feeds only)
     bool  mapCells = false;       // map: where each storm's core weather report was placed
     bool  mapEnded = true;        // map: warnings that ended in the last 10 minutes, in grey
     bool  mapOutlook = true;      // map: SPC tornado outlook areas (2% green, 5% brown, 10% yellow, ...; CIG black)
-    int   brainMode = -1;         // tornado brain: -1 = brain.mode from tornado.cfg, 0 realistic, 1 boosted, 2 max, 3 historical
+    int   brainMode = -1;         // live mode's tornado brain: -1 = brain.mode from tornado.cfg, 0 realistic, 1 boosted, 2 max (scenarios: always historical)
     int   brainSeedAdd = 0;       // Feed window "Reroll": added to brain.seed (new dice for warnings decided from now)
 };
 extern State gState;
@@ -44,7 +43,7 @@ const char* ShapeName(Shape s);
 
 // ---------- the user's settings (settings.cpp; Radar Station > Settings), saved in Output/preferences ----------
 struct UserSettings {
-    int  brainMode = 0;          // 0 realistic, 1 boosted, 2 max, 3 historical (scenarios: the surveyed damage paths)
+    int  brainMode = 0;          // live mode: 0 realistic, 1 boosted, 2 max (scenarios always replay the surveyed damage paths)
     bool radioOn = false;        // radio warnings: OFF by default (user 2026-12-05)
     int  radioRangeNm = 100;     // 25 / 50 / 100 / 250, 0 = every warning
     int  radioVol = 100;         // % of radio.volume
@@ -57,19 +56,23 @@ struct UserSettings {
     int  roarVol = 100;          // % of sound.volume
     bool windsOn = true;
     int  windStrength = 300;     // % force on the aircraft (300 = the x3 the user chose)
-    bool freeze = false;         // freeze the aircraft while watching
+    bool keepOnReload = true;    // a new aircraft / flight keeps a scenario (inside its window) or live mode running;
+                                 // off: the old way (it stops them; a scenario time change only rebuilds the storms)
+    bool markTornadoes = false;  // Radar Station map: a mark and the rating at each tornado on the ground
+    bool scenShowRadar = true;   // Scenarios tab map: the radar scans (its Radar button)
     bool dark = false;           // Radar Station dark mode and its scope layers / range
     bool showRadar = true, showCounties = true, showWarnings = true, showTowns = true, showRings = true;
     bool showCancelled = true;   // cancelled warnings: dark grey outlines until their planned end
     int  rangeIdx = 2;           // 25 / 50 / 100 / 250 NM
     int  ackVersion = 0;         // disclaimer acknowledged (kDisclaimerVersion)
+    bool setupDone = false;      // the welcome box (first choices, after the disclaimer) has been answered
 };
 // Bump ONLY when the disclaimer text (radarwin.cpp kDisc) changes: users then see it again and must re-acknowledge.
 constexpr int kDisclaimerVersion = 1;
 extern UserSettings gSettings;
 void SettingsLoad();
 void SettingsSave();
-void SettingsApply();              // push to radio, sirens, roar, winds, brain, freeze
+void SettingsApply();              // push to radio, sirens, roar, winds, brain
 
 // ---------- art (art.cpp) ----------
 bool        ArtInit();                 // register datarefs, load objects
@@ -104,6 +107,7 @@ void  TornadoRemoveAll();
 void  TornadoArtUnloading();           // before an art reload: instances and card objects go
 void  TornadoArtLoaded();              // after it: rebuild every tornado's instances
 void  TornadoParamsChanged();          // tuning reloaded: every tornado's numbers and card
+void  TornadoFlightReloaded();         // new aircraft / flight, storms carry on: rebuild instances (particles)
 void  TornadoTierCounts(int& full, int& card, int& off);
 bool  TornadoCardsLoading();  // a funnel card object is still loading (async)
 // One tornado by id (feed mode: one per storm, storms.cpp)
@@ -170,9 +174,11 @@ void PreviewArtReloaded();
 void PreviewSetSingleCell(bool on);
 void PreviewWindTest(float speedKt);  // flight effects test: preview tornado 3 km ahead, coming at you at speedKt
 void PreviewStormJumped();             // the storm moved far at once: resend its weather immediately
+void PreviewSetMaxRain(bool on);
+void PreviewSetStartApplyNow(bool on); // scenario start: apply the storms at once at wx.start_regen_s (weather.json)       // every storm at maximum rain until the session stops (a quick start)
+void PreviewFlightReloaded();          // a new aircraft / flight while a scenario or live mode runs: resend like a start
 void PreviewResendStorm();             // send the storm cell to X-Plane again (next flight loop)    // Weather Lab: one big Cb report vs the 39-report cell
 void PreviewShutdown();
-void PreviewApplyFreeze();            // the freeze-aircraft option changed                // plugin disable: clean up immediately
 std::string PreviewDescribe();
 
 // ---------- movement (motion.cpp) ----------
@@ -221,11 +227,13 @@ const std::vector<FeedWarning>& FeedCancelledWarnings();  // scenario/live: canc
 bool   FeedLiveWarningsDown();       // live: the warnings source cannot be reached (helper keeps retrying)
 bool   FeedLiveWarningsBackup();     // live: IEM down, warnings come from the backup source (Esri)
 std::string FeedScenarioName();      // the playing scenario's folder name ("LIVE" in live mode)
+void   RebuildNoticeShow(bool on);   // radarwin.cpp: the "Rebuilding the weather" box, top right (preview.cpp times it)
 void   RadarWinShow();                // radarwin.cpp: the Radar Station window (end-user UI)
 void   RadarWinToggle();
 void   RadarWinShutdown();
 void   RadarWinUpdate(float dt);        // flight loop: Play Scenario waiting for its flight
 void   RadarWinFlightLoaded();          // XPLM_MSG_AIRPORT_LOADED
+bool   RadarWinPendingStart();          // Play Scenario / Spawn aircraft waits for its new flight (it restarts the feed itself)
 bool   LiveFeedStart(double lat, double lon);  // sender.cpp: start tools/tornadoxp_live (hidden) around this point
 void   LiveFeedStop();
 bool   LiveFeedRunning();
@@ -233,6 +241,8 @@ void   LiveFeedEnsure(float dt);     // flight loop: restart the helper if it en
 std::string LiveFeedDescribe();      // Debug window line
 double FeedScenarioStart();          // its first warning (unix seconds UTC)
 bool   FeedTakeRestart();            // true once after the feed clock jumped (new / restarted scenario)
+bool   FeedTakeStopRequest();        // true once when a scenario must stop (X-Plane's time left its window)
+std::string FeedStopMessage();       // why the last scenario stopped by itself (Radar Station status bar; "" none)
 void   FeedPoll(float dt);           // flight loop: re-read changed files every feed.poll_s
 double FeedNow();                    // feed time (unix seconds UTC): scenario clock, or UTC for a live feed
 float  FeedRate();                   // scenario speed-up (1 live)
@@ -259,6 +269,7 @@ std::string RadioDescribe();         // one line for the Feed window
 // ---------- flight effects (flight.cpp): the winds of tornadoes on the ground act on the user's aircraft ----------
 void FlightUpdate(float dt);         // flight loop (before the flight model), after StormsUpdate
 void FlightSetOn(bool on);
+void FlightReset();                  // a new aircraft: forget the launch in progress and the peak push
 bool FlightOn();
 std::string FlightDescribe();        // one line for the Feed window
 
@@ -390,7 +401,8 @@ void StormsFocusTornado(int dir);    // next / previous storm with a tornado
 int  StormsHistoricalPaths();        // Historical brain mode: damage paths of the running scenario (0: dice decide)
 void FeedModeStop();
 const char* StageName(const Storm& s);
-int  StormsGateHeld();               // radar storms the outlook gate holds back now (radar mode)
+int  StormsGateHeld();
+bool ScenarioStartQuiet(float seconds);  // a scenario started less than `seconds` ago (sirens and radio wait)               // radar storms the outlook gate holds back now (radar mode)
 float TornadoGroundWidthM(Shape s, int ef);  // tornado.cpp: funnel width at the ground
 
 // ---------- SPC Day 1 tornado outlook (outlook.cpp; tools/outlook.py writes outlook.json from IEM) ----------

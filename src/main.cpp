@@ -122,6 +122,10 @@ static float FlightLoop(float sinceLast, float, int, void*) {
     Timed("art poll", [&] { ArtPoll(dt); });
     Timed("roads", [&] { RoadsPoll(); });
     Timed("feed poll", [&] { FeedPoll(dt); });
+    if (FeedTakeStopRequest()) {  // X-Plane's time left the scenario's window
+        FeedModeStop();
+        UiRefresh();
+    }
     Timed("radar station", [&] { RadarWinUpdate(dt); });
     Timed("storms", [&] { StormsUpdate(dt); });
     Timed("radio", [&] { RadioUpdate(dt); });
@@ -179,7 +183,7 @@ PLUGIN_API int XPluginEnable() {
     RoadsInit();
     RadioInit();
     SettingsLoad();
-    SettingsApply();  // radio off by default, brain mode, sounds, winds, freeze
+    SettingsApply();  // radio off by default, brain mode, sounds, winds
     XPLMCreateFlightLoop_t fl{};
     fl.structSize = sizeof fl;
     fl.phase = xplm_FlightLoop_Phase_BeforeFlightModel;  // instance create/destroy and weather calls belong here
@@ -231,15 +235,29 @@ PLUGIN_API void XPluginDisable() {
 
 PLUGIN_API void XPluginStop() {}
 
-// A new aircraft or a new flight while the preview runs: stop the preview, so the new aircraft is
-// not left frozen (override_planepath) and the tornado is not left at the old location.
+// A new aircraft or a new flight:
+// - a scenario or live mode keeps running (user 2026-12-10; Settings > Aircraft changes): the storms are sent to
+//   X-Plane again and the flight effects start fresh. A scenario still stops if X-Plane's time is now outside its
+//   window (feed.cpp). Play Scenario / Spawn aircraft restart the feed themselves once their flight has loaded.
+// - with that setting off, or the Debug preview alone: it stops, so the tornado is not left at the old location.
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int msg, void* param) {
     const bool userPlane = msg == XPLM_MSG_PLANE_LOADED && reinterpret_cast<intptr_t>(param) == 0;
-    if ((userPlane || msg == XPLM_MSG_AIRPORT_LOADED) && (PreviewActive() || gState.feedMode)) {
-        Log(userPlane ? "New aircraft loaded: stopping the preview" : "New flight loaded: stopping the preview");
-        if (gState.feedMode) FeedModeStop();
-        else PreviewStop();
-        UiRefresh();
+    if (userPlane || msg == XPLM_MSG_AIRPORT_LOADED) {
+        const std::string what = userPlane ? "New aircraft loaded" : "New flight loaded";
+        if (gState.feedMode && RadarWinPendingStart()) {
+            // the Radar Station restarts the feed when its new flight has loaded (RadarWinFlightLoaded below)
+        } else if (gState.feedMode && gSettings.keepOnReload) {
+            Log(what + ": " + (FeedLive() ? "live mode" : FeedScenario() ? "the scenario" : "the feed") + " carries on");
+            PreviewFlightReloaded();
+            TornadoFlightReloaded();
+            FlightReset();
+            UiRefresh();
+        } else if (PreviewActive() || gState.feedMode) {
+            Log(what + ": stopping the preview");
+            if (gState.feedMode) FeedModeStop();
+            else PreviewStop();
+            UiRefresh();
+        }
     }
     if (msg == XPLM_MSG_AIRPORT_LOADED) RadarWinFlightLoaded();  // a Play Scenario flight: start the scenario next
 }

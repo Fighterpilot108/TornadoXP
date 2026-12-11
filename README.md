@@ -1,6 +1,6 @@
 # TornadoXP
 
-Version 1.0.2
+Version 1.0.3
 
 Severe weather and tornadoes for X-Plane 12.
 
@@ -15,7 +15,8 @@ tornadoes when tornado warnings are issued.
 ## Features
 
 - **Live mode** - real radar and real tornado warnings around your aircraft, as they happen (100 or 250 NM).
-- **Scenarios** - four recorded tornado days, replayed start to finish from archived radar and warnings:
+- **Scenarios** - five recorded tornado days, replayed start to finish from archived radar and warnings:
+  - 31 May 2013 - El Reno, Oklahoma (the widest tornado on record, replayed at EF5) - start KOKC
   - 20 June 2025 - Enderlin, North Dakota (EF5) - start KFAR
   - 17 April 2026 - Upper Midwest outbreak (SE Minnesota, W Wisconsin, NE Iowa) - start KRST
   - 23 April 2026 - Enid, Oklahoma (EF4) - start KWDG
@@ -26,15 +27,17 @@ tornadoes when tornado warnings are issued.
   debris cloud and power flashes where they cross power lines.
 - **Tornado brain** - decides which warnings produce a tornado, when, how strong and for how long, based on the SPC
   outlook and the warning's wording (radar indicated, observed, considerable, catastrophic, PDS, emergency).
-  **Historical** mode (scenarios) replays the real tornadoes along their NWS-surveyed damage paths.
+  Scenarios always replay the real tornadoes along their NWS-surveyed damage paths, with their real strengths.
 - **Radar Station** - a Win95-style radar window: reflectivity, county lines, town names, warning polygons (observed
   and stronger ones flash), range rings, pan and zoom, and the full text of each warning. In live mode the radar
   covers the whole US, and tornado warnings beyond your live range show as dashed outlines.
 - **Spawn at airport** - right-click the radar map to find the closest airport and the closest paved airport, then
   spawn your aircraft there. Works in live mode and in scenarios.
+- **Quick starts** - one click puts you at a chosen airport a few minutes before a famous tornado touches down
+  (seven of them across the five days, such as "The Return of the EF5" and "The 2.6 Mile Wide Monster").
 - **Scenario picker** - preview each recorded day on a radar loop with its warnings, the tornadoes actually
-  reported and their surveyed damage paths (coloured by EF rating), pick a start time, and pick a start airport
-  from the list or by right-clicking the map.
+  reported and their surveyed damage paths (coloured by EF rating), or pick your own start time and right-click the
+  map for a start airport.
 - **Airports** - airports with a runway of 5,000 ft or more are marked on the radar and scenario maps.
 - **Sounds** - tornado roar by distance, outdoor warning sirens in warned towns and at airports with a runway of
   5,000 ft or more across the US, and an optional computer-voice weather radio that reads warnings aloud.
@@ -65,6 +68,9 @@ For step-by-step instructions, see `USER_GUIDE.md`.
 Open **Plugins > TornadoXP > Radar Station**. The first time, a disclaimer appears; read it and press
 **Acknowledge**. Live mode stays locked until you do.
 
+Then a welcome box asks a few first choices (tornado brain, tornado markers, weather radio, aircraft winds, dark
+mode); press **Done**. They are all in Settings too.
+
 ### Live mode
 
 1. Set X-Plane to the real date and time, with real weather on (**Go Live** stays greyed out until X-Plane's clock is
@@ -78,24 +84,26 @@ Open **Plugins > TornadoXP > Radar Station**. The first time, a disclaimer appea
 ### Scenarios
 
 1. Open the **Scenarios** tab and pick a day from the list.
-2. Use the time slider and play button to choose when to start. The preview shows the radar, the warnings in force
-   and the tornadoes actually reported that day.
-3. Pick a start airport from the list, or right-click the map to find the closest airport to a spot.
+2. Pick a **quick start** on the left: a chosen airport and time a few minutes before a tornado. Or choose your own:
+   use the time slider and play button to choose when to start (the preview shows the radar, the warnings in force
+   and the tornadoes actually reported that day), and right-click the map to find the closest airport to a spot.
+3. Check the **Start** box: airport, date and time.
 4. Press **Play Scenario**. X-Plane loads the airport, date and time, and the day plays from there.
 
 ## Settings
 
 Everything is in the Radar Station's **Settings** tab. Changes apply at once and are saved for next time.
 
-- **Tornado brain**
+- **Tornado brain (live mode)** - scenarios always replay the real tornadoes; this only affects live mode.
   - **Realistic** - tornado odds close to real life; most warnings produce no tornado.
   - **Boosted** - more and stronger tornadoes.
   - **Max** - every tornado warning produces a tornado.
 - **Radio warnings** - off by default. Enable, range, volume.
 - **Sounds** - master volume, sirens and tornado roar (each on/off with its own volume).
 - **Live feed** - range, 100 or 250 NM.
-- **Flight** - whether tornado winds affect your aircraft, their strength, and whether to freeze the aircraft while
-  watching.
+- **Flight** - whether tornado winds affect your aircraft, and their strength.
+- **Aircraft changes** - keep a scenario or live mode running when you load another aircraft or flight (default on).
+- **Radar map** - mark each tornado on the ground on the Radar tab's map, with its rating (default off).
 - **Window** - floating, popped out into its own window, or VR.
 - **About** - shows the disclaimer again.
 

@@ -1,0 +1,26 @@
+{
+  "_about": "Per scenario: SPC tornado database paths (tools/dat_tracks.py, scenarios before the NWS Damage Assessment Toolkit) to replace. spc_om = the SPC record's om number. waypoints = the path line [lat, lon] (else SPC's straight line from start to end); end = end time UTC (else from the length); rating = the path's rating (overrides SPC's); ef_profile = [[fraction along the path, EF from there on], ...].",
+  "2013-05-31_el_reno": [
+    {
+      "spc_om": 453682,
+      "name": "El Reno",
+      "wfo": "OUN",
+      "end": "2013-05-31T23:43:00Z",
+      "rating": 5,
+      "rating_text": "EF5 (officially EF3)",
+      "note": "Officially EF3 (SPC/NWS Norman); replayed at EF5 winds and size by the user's choice (mobile radar measured EF5 winds; 2.6 mi wide, the widest on record). Line: SPC start and end points with waypoints traced from the survey descriptions (U-shaped path: southeast, then east south of Reuter Road and east of US-81, then north to I-40 near Banner Road) - approximate. Times 23:03-23:43Z.",
+      "waypoints": [
+        [35.485, -98.096],
+        [35.468, -98.058],
+        [35.452, -98.020],
+        [35.440, -97.985],
+        [35.436, -97.950],
+        [35.440, -97.915],
+        [35.455, -97.885],
+        [35.478, -97.862],
+        [35.502, -97.848]
+      ],
+      "ef_profile": [[0.0, 2], [0.08, 5], [0.85, 3]]
+    }
+  ]
+}

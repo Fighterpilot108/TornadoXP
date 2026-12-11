@@ -1,5 +1,5 @@
-// TornadoXP - preview mode: park the aircraft, place a tornado nearby and fly
-// a scripted camera around it.
+// TornadoXP - preview mode: place a tornado near the aircraft and fly a scripted camera around it
+// (also the camera and storm weather of feed mode: scenarios and live mode).
 #include "tornadoxp.h"
 #include "xpweather.h"
 
@@ -60,6 +60,22 @@ static float sWxCheck = -1;  // seconds until we log what X-Plane actually did w
 // although our reports are in; X-Plane's own "regenerate weather" command rebuilds them. Run once, a few
 // seconds after the first storm send of each preview session.
 static float sRegenIn = -1;
+static bool sMaxRain = false;
+// A scenario that asks for it (scenarios/<name>/weather.json "start_apply_now", user 2026-12-11: the Enid storm
+// stayed a flat disc - the 20 s regenerate made no freeze, X-Plane never redrew it): at wx.start_regen_s the storms
+// are sent again with "apply now" instead, which makes X-Plane rebuild its clouds (one 15-25 s freeze).
+static bool sStartApplyNow = false;
+static float sApplyNowIn = -1;
+static bool sForceImmediate = false;  // the next send applies at once
+// the "Rebuilding the weather" box (radarwin.cpp): 1 = shown, waiting for the send; 2 = sent, waiting for X-Plane's
+// freeze (a frame gap of 2 s or more) to pass; hidden 1 s after it, or after 15 s if no freeze is seen
+static int sNotice = 0;
+static double sNoticeSent = 0, sNoticeStallEnd = 0, sNoticeLastFrame = 0;
+static double WallS() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static void NoticeHide() {
+    if (sNotice) RebuildNoticeShow(false);
+    sNotice = 0;
+}  // a quick start's maximum rain: every storm's rainy reports at precip 1.0
 // Radar mode: many storms appear over an outbreak and each new one needs a regenerate. At most one per
 // wx.regen_min_s; a new storm within wx.regen_near_km may have one after wx.regen_near_min_s. The rest are sent
 // at once (X-Plane draws them at the next regenerate) and wait here.
@@ -265,6 +281,20 @@ static float StepHeading(float sent, float want, bool initial) {
 // regenerate command is never used. The preview (a Debug tool) keeps both for its big jumps and turns.
 static bool sWxFirst = true;  // the next send is the first of this session
 static void WxEnd() {
+    if (sForceImmediate) {
+        sForceImmediate = false;
+        WxFlush(1);
+        Log("Storm sky: applied at once (scenario start) - X-Plane rebuilds its clouds");
+        if (sNotice) {
+            sNotice = 2, sNoticeSent = sNoticeLastFrame = WallS();
+            sNoticeStallEnd = sWxOpenMs >= 2000.0f ? sNoticeSent : 0;  // the freeze happened inside the send itself
+        }
+        sWxFirst = false;
+        sWxInitial = false;
+        sWxActive = true;
+        sWxMoveT = 0;
+        return;
+    }
     // Scenario / live start (2026-12-07): an immediate first send right after Play Scenario's new flight raced
     // X-Plane's own real-weather load (it re-fetched and re-read its weather files just after) and X-Plane went on
     // drawing its real-weather clouds - a high deck, no tower, the wall cloud hanging far below - although its
@@ -273,10 +303,16 @@ static void WxEnd() {
     // (still a single freeze at the start). wx.start_regen 0: the old immediate first send.
     if (sWxInitial && sWxFirst && gState.feedMode && Tune("wx.start_regen", 1) > 0.5f) {
         WxFlush(0);
-        sRegenIn = Tune("wx.start_regen_s", 20);
-        char b[140];
-        std::snprintf(b, sizeof b, "Storm sky: first send of the session; regenerating X-Plane's weather in %.0f s so it draws the storms",
-                      sRegenIn);
+        char b[160];
+        if (sStartApplyNow) {
+            sApplyNowIn = Tune("wx.start_regen_s", 20);
+            std::snprintf(b, sizeof b, "Storm sky: first send of the session; sending again with apply now in %.0f s so X-Plane draws the storms",
+                          sApplyNowIn);
+        } else {
+            sRegenIn = Tune("wx.start_regen_s", 20);
+            std::snprintf(b, sizeof b, "Storm sky: first send of the session; regenerating X-Plane's weather in %.0f s so it draws the storms",
+                          sRegenIn);
+        }
         Log(b);
         sWxFirst = false;
         sWxInitial = false;
@@ -450,6 +486,7 @@ static void WxApplyFeed() {
             precipMul = std::clamp(Tune("radar.precip_ref_mul", 2.5f) *
                                        std::pow(10.0f, (s.maxDbz - Tune("radar.precip_ref_dbz", 60)) / 16.0f),
                                    Tune("radar.precip_min_mul", 0.2f), Tune("radar.precip_max_mul", 3.0f));
+        if (sMaxRain) precipMul = 1000.0f;  // clamped to 1.0 per report: the cell's rainy reports at maximum
         reports += AddCell(cell, w, cLat, cLon, s.elev, s.wxHdg, level, &centres, &skipped, precipMul);
         if (level < 2) {  // the deck over the tornado (a mini cell is only the tower)
             AddDeck(cell, w, tLat, tLon, s.elev);
@@ -499,7 +536,6 @@ static float sLookUp = 0.0f;   // extra height of the look-at point (m), for the
 static int   sView = ViewChaser;
 static XPLMProbeRef sProbe = nullptr;
 static bool  sViewAfterArt = false;
-static bool  sFrozen = false;  // we set override_planepath  // preview started before the art (and its view.* tuning) arrived
 
 static XPLMDataRef Dref(const char* n) { return XPLMFindDataRef(n); }
 
@@ -510,11 +546,6 @@ static double GroundAt(double x, double z, double yHint) {
     if (XPLMProbeTerrainXYZ(sProbe, float(x), float(yHint), float(z), &info) == xplm_ProbeHitTerrain)
         return info.locationY;
     return yHint;
-}
-
-static void Freeze(bool on) {
-    int v = on ? 1 : 0;
-    if (XPLMDataRef d = Dref("sim/operation/override/override_planepath")) XPLMSetDatavi(d, &v, 0, 1);
 }
 
 static int CamFunc(XPLMCameraPosition_t* pos, int losing, void*) {
@@ -555,11 +586,6 @@ static bool sWantCam = true;
 static void ApplyView(View v);
 
 bool PreviewActive() { return sActive; }
-void PreviewApplyFreeze() {  // the "freeze aircraft" option changed
-    if (!sActive || sFrozen == gState.freezeAircraft) return;
-    Freeze(gState.freezeAircraft);
-    sFrozen = gState.freezeAircraft;
-}
 bool PreviewAutoOrbit() { return sAuto; }
 
 void PreviewSetView(View v) {  // a view asked for by the user: the camera follows from now on
@@ -584,7 +610,7 @@ static void ApplyView(View v) {
 }
 
 // Wind test (flight effects): the preview tornado test.dist_m ahead of the nose, coming straight at the aircraft at
-// speedKt (Debug window speed button; test.speed_kt by default), and the aircraft unfrozen so the winds can act on it.
+// speedKt (Debug window speed button; test.speed_kt by default).
 void PreviewWindTest(float speedKt) {
     if (gState.feedMode) FeedModeStop();
     if (!ArtEnsureLoaded()) {
@@ -604,15 +630,13 @@ void PreviewWindTest(float speedKt) {
     gState.moveDirFrom = std::fmod(hdg + 360.0f, 360.0f);  // it comes from straight ahead of the nose...
     gState.moveKt = speedKt;                               // ...toward the aircraft (0: it stays put)
     gState.moveOn = true;
-    gState.freezeAircraft = false;   // the winds need the flight model running
     if (sActive) {
-        PreviewApplyFreeze();
         PreviewStormJumped();
     } else {
         PreviewStart();
     }
     char b[160];
-    std::snprintf(b, sizeof b, "Wind test: tornado %.1f km ahead (heading %03.0f), coming at you at %.0f kt; aircraft unfrozen",
+    std::snprintf(b, sizeof b, "Wind test: tornado %.1f km ahead (heading %03.0f), coming at you at %.0f kt",
                   dist / 1000.0, hdg, gState.moveKt);
     Log(b);
 }
@@ -635,8 +659,6 @@ void PreviewStart(bool camera) {
         XPLMLocalToWorld(px, gy, pz, &lat, &lon, &alt);
         TornadoPlaceAt(lat, lon, alt);
     }
-    if (gState.freezeAircraft) Freeze(true);
-    sFrozen = gState.freezeAircraft;
     sActive = true;
     sWxInitial = true;  // first weather send of this session may apply immediately
     sWxFirst = true;
@@ -656,8 +678,6 @@ void PreviewStart(bool camera) {
 void PreviewStop() {
     if (sCam) XPLMDontControlCamera();
     sCam = false;
-    if (sActive && sFrozen) Freeze(false);
-    sFrozen = false;
     sActive = false;
     sAuto = false;
     sWxWantSet = false;
@@ -667,6 +687,11 @@ void PreviewStop() {
     if (sProbe) XPLMDestroyProbe(sProbe);
     sProbe = nullptr;
     sRegenIn = -1;
+    sMaxRain = false;
+    sStartApplyNow = false;
+    sApplyNowIn = -1;
+    sForceImmediate = false;
+    NoticeHide();
     Log("Preview stopped");
 }
 
@@ -774,6 +799,20 @@ void PreviewUpdate(float dt) {
             sWxWantSet = true;
         }
     }
+    if (sApplyNowIn > 0 && sApplyNowIn - dt <= 1.0f && !sNotice) {  // the box goes up 1 s before the send
+        RebuildNoticeShow(true);
+        sNotice = 1;
+    }
+    if (sApplyNowIn > 0 && (sApplyNowIn -= dt) <= 0 && sWxActive) {  // a scenario's apply-now start
+        sForceImmediate = true;
+        sWxWantSet = true;
+    }
+    if (sNotice == 2) {  // after the send: hide 1 s after X-Plane's freeze, or after 15 s without one
+        const double now = WallS();
+        if (now - sNoticeLastFrame >= 2.0) sNoticeStallEnd = now;
+        sNoticeLastFrame = now;
+        if ((sNoticeStallEnd > 0 && now - sNoticeStallEnd >= 1.0) || now - sNoticeSent >= 15.0) NoticeHide();
+    }
     if (sRegenIn > 0 && (sRegenIn -= dt) <= 0 && sWxActive) {
         sLastRegen = sElapsed;
         if (XPLMCommandRef c = XPLMFindCommand("sim/operation/regen_weather")) {
@@ -795,11 +834,44 @@ void PreviewSetSingleCell(bool on) {
     if (sActive && gState.stormSky) sWxWantSet = true;
 }
 
+void PreviewSetStartApplyNow(bool on) {
+    sStartApplyNow = on;
+    if (on) Log("Storm sky: this scenario's start applies the storms at once (weather.json)");
+}
+
+void PreviewSetMaxRain(bool on) {
+    if (sMaxRain == on) return;
+    sMaxRain = on;
+    if (on) Log("Storm sky: maximum rain for every storm (quick start)");
+    if (sActive && gState.stormSky) sWxWantSet = true;
+}
+
 void PreviewStormJumped() {  // a new place: apply at once (and regenerate) like a fresh start
     if (!sActive || !gState.stormSky) return;
     sWxInitial = true;
     sWxQuiet = false;
     sWxWantSet = true;
+}
+
+// A new aircraft or flight while a scenario or live mode runs (it keeps running): X-Plane may have reloaded its own
+// weather, so the storms go in again the way a session starts - sent, then one regenerate after wx.start_regen_s
+// once X-Plane holds them (see WxEnd: an immediate send right after a new flight raced X-Plane's weather load).
+void PreviewFlightReloaded() {
+    if (!sActive || !gState.stormSky) return;
+    sWxInitial = true;
+    sWxFirst = true;
+    sWxQuiet = false;
+    sSentStorms = 0;
+    sSentIds.clear();
+    sPendingRegen.clear();
+    sLastRegen = -1e9;
+    sRegenIn = -1;
+    sApplyNowIn = -1;
+    sForceImmediate = false;
+    NoticeHide();
+    sWxMoveT = 0;
+    sWxWantSet = true;
+    Log("Storm sky: new aircraft / flight - sending the storms again");
 }
 
 void PreviewResendStorm() {

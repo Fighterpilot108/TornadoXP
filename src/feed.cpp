@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -64,6 +65,12 @@ std::string sScenarioName;
 std::vector<ScenProduct> sScen;
 double sScenStart = 0, sScenEnd = 0, sScenYear0 = 0;  // window; 1 January 00Z of the scenario's year
 double sScenLast = 0;
+// The scenario window (user 2026-12-10): the first to the last radar scan of the scenario - the Radar Station's time
+// slider (radar/index.json reflectivity scans within scenario.json start..end, 1 min either side). While a scenario
+// runs, X-Plane's time must stay inside it (Settings: keep running on a new aircraft / flight); outside it, it stops.
+double sWinB = 0, sWinE = 0;  // 0: unknown (no check)
+bool sStopReq = false;        // the flight loop stops the scenario (FeedModeStop) - not from inside FeedPoll
+std::string sStopMsg;         // why it stopped (Radar Station status bar until the next start)
 // Live mode (Phase 4): the same scenario format in <plugin>/live/, kept up to date by the live feed helper
 // (tools/tornadoxp_live, docs/PLAN_livefeed_cpp.md).
 // events.geojson is re-read when it changes; status.json tells how fresh the feed is.
@@ -127,6 +134,48 @@ std::string ReadFile(const fs::path& p) {
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+// "21 Jun 00:30Z"
+std::string DayHhMmZ(double t) {
+    static const char* kMon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const std::time_t ts = std::time_t(std::floor(t));
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &ts);
+#else
+    gmtime_r(&ts, &tm);
+#endif
+    char b[32];
+    std::snprintf(b, sizeof b, "%d %s %02d:%02dZ", tm.tm_mday, kMon[std::clamp(tm.tm_mon, 0, 11)], tm.tm_hour, tm.tm_min);
+    return b;
+}
+
+// the scenario window from its folder: first and last reflectivity scan inside scenario.json's start..end (+-1 min)
+void LoadWindow(const fs::path& d) {
+    sWinB = sWinE = 0;
+    JVal sc, idx;
+    const std::string st = ReadFile(d / "scenario.json"), it = ReadFile(d / "radar" / "index.json");
+    if (st.empty() || it.empty() || !JParser(st).Parse(sc) || !JParser(it).Parse(idx)) {
+        Log("Scenario: no scenario.json or radar index - X-Plane's time is not checked against the scenario");
+        return;
+    }
+    const double b = ParseIso(sc["start"].str()), e = ParseIso(sc["end"].str());
+    if (b <= 0 || e <= b) {
+        Log("Scenario: scenario.json has no start / end - X-Plane's time is not checked against the scenario");
+        return;
+    }
+    for (const JVal& f : idx["products"]["refl"]["frames"].a) {
+        const double t = ParseIso(f["t"].str());
+        if (t <= 0 || t < b - 60 || t > e + 60) continue;
+        if (sWinB == 0 || t < sWinB) sWinB = t;
+        sWinE = std::max(sWinE, t);
+    }
+    if (sWinE <= 0) {
+        Log("Scenario: no radar scans inside the scenario - X-Plane's time is not checked against the scenario");
+        return;
+    }
+    Log("Scenario: window " + DayHhMmZ(sWinB) + " - " + DayHhMmZ(sWinE) + " (first and last radar scan)");
 }
 
 // TIME...MOT...LOC 2134Z 246DEG 28KT 3910 9649   (lat/lon in hundredths of a degree, longitude west)
@@ -314,6 +363,9 @@ std::string HhMmZ(double t) {
 // ---------------------------------------------------------------- feed
 void FeedStart() {
     sRunning = true;
+    sStopReq = false;
+    sStopMsg.clear();
+    sWinB = sWinE = 0;
     sPollT = 1e9f;  // read at once
     sWarn.clear();
     sCancel.clear();
@@ -533,6 +585,7 @@ bool FeedStartScenario(const std::string& dir) {
     }
     // the scenario's year starts the X-Plane date (X-Plane only gives the day of the year)
     sScenYear0 = Jan1(YearOf(sScenStart));
+    LoadWindow(d);
     OutlookUse((d / "outlook.json").u8string());
     sScenario = true;
     sScenarioName = d.filename().u8string();
@@ -564,6 +617,12 @@ void FeedStop() {
 }
 
 bool FeedRunning() { return sRunning; }
+bool FeedTakeStopRequest() {
+    const bool r = sStopReq;
+    sStopReq = false;
+    return r;
+}
+std::string FeedStopMessage() { return sStopMsg; }
 bool FeedTakeRestart() {
     const bool r = sRestarted;
     sRestarted = false;
@@ -711,6 +770,26 @@ void FeedPoll(float dt) {
     OutlookPoll(dt);
     if (sScenario) {
         const double now = SimUtc();
+        // a scenario runs while X-Plane's time is inside its window (a little either side: the clock of a new flight);
+        // not while Play Scenario / Spawn aircraft loads its flight (it restarts the feed itself)
+        if (!sLive && gSettings.keepOnReload && sWinE > 0 && !sStopReq && !RadarWinPendingStart()) {
+            const double tol = Tune("scen.window_tol_s", 120);
+            if (now < sWinB - tol || now > sWinE + tol) {
+                // played past the end (no jump) or moved outside it
+                const bool over = now > sWinE + tol && sScenLast > 0 && sScenLast <= sWinE + tol && now - sScenLast < 60;
+                char b[260];
+                if (over)
+                    std::snprintf(b, sizeof b, "Scenario over: its last radar scan was %s. Press Play Scenario to start again.",
+                                  DayHhMmZ(sWinE).c_str());
+                else
+                    std::snprintf(b, sizeof b, "Scenario stopped: X-Plane is at %s, outside %s - %s. Press Play Scenario to restart.", DayHhMmZ(now).c_str(), DayHhMmZ(sWinB).c_str(),
+                                  DayHhMmZ(sWinE).c_str());
+                sStopMsg = b;
+                sStopReq = true;
+                Log("Scenario " + sScenarioName + ": " + b);
+                return;
+            }
+        }
         // the sim's time jumped (the user set another time): storms start over. Checked every frame, so it is the
         // same frame the radar notices it (one rebuild, not two)
         const bool jumped = sScenLast > 0 && (now < sScenLast - 60 || now > sScenLast + 1800);

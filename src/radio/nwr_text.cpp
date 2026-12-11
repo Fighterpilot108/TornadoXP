@@ -74,11 +74,49 @@ std::string SayTime(const std::smatch& m) {
     auto z = kZones.find(m[3].str());
     return t + " " + m[2].str() + " M, " + (z != kZones.end() ? z->second : m[3].str());
 }
+std::string Upper(std::string s) {
+    for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Products before about 2016 are ALL CAPS (El Reno 2013). Everything below expects the mixed case of today's
+// products ("The National Weather Service" starts the body, "1212 PM EDT", "LAT...LON"); in caps none of it matched
+// and the radio read the coded header too, and spelled short words out ("E L Reno", "S E E"). So an all-caps
+// product is first turned into mixed case: lower case, with the markers and sentence starts put back.
+std::string FromAllCaps(const std::string& t) {
+    size_t letters = 0, lower = 0;
+    for (char c : t)
+        if (std::isalpha(static_cast<unsigned char>(c))) ++letters, lower += std::islower(static_cast<unsigned char>(c)) ? 1 : 0;
+    if (letters < 100 || lower * 50 > letters) return t;  // mixed case already
+    std::string s = Lower(t);
+    s = std::regex_replace(s, std::regex(R"(national weather service)"), "National Weather Service");
+    // the office line: "NATIONAL WEATHER SERVICE NORMAN OK" -> "National Weather Service Norman OK"
+    s = ReplaceFn(s, std::regex(R"(\nNational Weather Service ([a-z][a-z /]*?)( [a-z]{2})?\n)"), [](const std::smatch& m) {
+        std::string name = m[1].str();
+        for (size_t i = 0; i < name.size(); ++i)
+            if (i == 0 || name[i - 1] == ' ' || name[i - 1] == '/') name[i] = char(std::toupper(static_cast<unsigned char>(name[i])));
+        return "\nNational Weather Service " + name + Upper(m[2].str()) + "\n";
+    });
+    s = ReplaceFn(s, std::regex(R"(\b(\d{3,4}) (am|pm) (cdt|cst|edt|est|mdt|mst|pdt|pst)\b)"),
+                  [](const std::smatch& m) { return Upper(m[0].str()); });
+    for (const char* k : {"lat...lon", "time...mot...loc", "precautionary/preparedness actions...", "hazard...", "source...",
+                          "impact..."})
+        s = Replace(s, k, Upper(k));
+    // sentence starts: the text's first letter, after a full stop, a blank line or a bullet
+    // (no "^" in the pattern: this regex library also matches it after every line break, capitalising mid-sentence)
+    s = ReplaceFn(s, std::regex(R"(([.!?][ \t]+|\n[ \t]*\n[ \t]*|\n\* |\n\.\.\.)([a-z]))"),
+                  [](const std::smatch& m) { return m[1].str() + Upper(m[2].str()); });
+    const size_t first = s.find_first_of("abcdefghijklmnopqrstuvwxyz");
+    if (first != std::string::npos && s.find_first_not_of(" \n", 0) == first) s[first] = char(std::toupper(static_cast<unsigned char>(s[first])));
+    return s;
+}
 }  // namespace
 
 std::string Script(const std::string& productText) {
     std::string text = Replace(Replace(productText, "\r", ""), "\xC2\xA0", " ");  // pasted web text: no-break spaces
     text = Replace(text, "\t", " ");
+    text = std::regex_replace(text, std::regex(R"([ ]+\n)"), "\n");  // "        \n" blank lines end headlines too (2013)
+    text = FromAllCaps(text);
     // office, from a "National Weather Service La Crosse WI" line
     std::string office;
     {

@@ -19,6 +19,8 @@ Data
 - Storm warnings: Iowa Environmental Mesonet (IEM), Iowa State University, https://mesonet.agron.iastate.edu
 - Backup storm warnings (only while IEM cannot be reached): Esri ArcGIS Living Atlas, "NWS Watches and Warnings" layer (NOAA, NWS, Esri).
 - Radar: NOAA Multi-Radar/Multi-Sensor (MRMS), via the NOAA Open Data Dissemination program on AWS.
+- Radar for the 2013 El Reno scenario (before the MRMS archive): NOAA NEXRAD base reflectivity mosaic (n0q), via the
+  Iowa Environmental Mesonet, Iowa State University.
 - Roads and power lines: X-Plane's own Global Scenery (read from the scenery installed with X-Plane).
 - Outdoor warning siren locations (sirens/sirens_us.txt): partly from OpenStreetMap, (c) OpenStreetMap contributors,
   available under the Open Database License (ODbL 1.0), https://www.openstreetmap.org/copyright . The other sirens
@@ -28,6 +30,9 @@ Data
 - Tornado damage paths in the scenarios (and the Historical brain mode): NWS Damage Assessment Toolkit, post-event
   damage surveys (preliminary data; official statistics are in NCEI Storm Data). Read once when a scenario is built,
   never by the plugin.
+- Tornado tracks for the 2013 El Reno scenario (before the Damage Assessment Toolkit): NOAA Storm Prediction Center
+  tornado database (official start and end points, ratings, widths). The El Reno tornado's curved path was traced
+  by hand from NWS Norman survey descriptions (approximate); it is officially rated EF3 and is replayed at EF5.
 - Airports (scenario start airports and Spawn at airport, map/airports.txt): X-Plane's airport data (apt.dat) by
   Laminar Research and the X-Plane Scenery Gateway community, published under the GNU General Public License.
 - County lines and town names: US Census Bureau (public domain).

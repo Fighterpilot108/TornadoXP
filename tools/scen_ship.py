@@ -32,7 +32,17 @@ def ship(name):
     py = sys.executable
     run([py, '-I', os.path.join(ROOT, 'tools', 'scen_meta.py'), name])
     run([py, '-I', os.path.join(ROOT, 'tools', 'dat_tracks.py'), name])
-    run([EXE, 'bake', os.path.join(FULL, name), os.path.join(ROOT, 'scenarios', name)])
+    extra = []
+    try:  # 5-minute radar (scenarios before MRMS's archive, tools/radarscen.py radar_n0q): every scan in the pictures
+        import datetime as dt, json
+        fr = json.load(open(os.path.join(FULL, name, 'radar', 'index.json')))['products']['refl']['frames']
+        ts = [dt.datetime.strptime(f['t'], '%Y-%m-%dT%H:%M:%SZ') for f in fr]
+        gaps = sorted((b - a).total_seconds() for a, b in zip(ts, ts[1:]))
+        if gaps and gaps[len(gaps) // 2] >= 240:
+            extra = ['--every', '1']
+    except (OSError, KeyError, ValueError):
+        pass
+    run([EXE, 'bake', os.path.join(FULL, name), os.path.join(ROOT, 'scenarios', name)] + extra)
 
 
 def main():

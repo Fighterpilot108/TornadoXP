@@ -196,6 +196,10 @@ std::vector<Cell> FindCores(const Scan& s, const FinderParams& p) {
                     c.rotLon = glon;
                 }
         }
+        // no echo-top data (scenarios before MRMS's archive: reflectivity only): estimate the 18 dBZ top from the
+        // core's reflectivity, about 4 km at 30 dBZ to 14.5 km at 65 dBZ (a 50 dBZ core: 10 km, past severeTopKm; a
+        // 45 dBZ core: 8.5 km, past keepTopKm), so the reflectivity thresholds decide
+        if (!s.top) c.topKm = std::clamp(4.0f + (c.maxDbz - 30.0f) * 0.3f, 2.0f, 15.0f);
         const bool convective = c.convFrac >= p.minConvective;
         c.nearSevere = convective && c.maxDbz >= p.nearDbz && c.topKm >= p.nearTopKm;
         c.severe = convective && c.maxDbz >= p.severeDbz && c.topKm >= p.severeTopKm &&

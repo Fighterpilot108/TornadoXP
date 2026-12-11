@@ -38,7 +38,8 @@ MAX_AIRPORTS = 80
 UA = {'User-Agent': 'TornadoXP-scenario-tool (offline replay builder)'}
 LABELS = {'2025-06-20_enderlin': '20 Jun 2025 - Enderlin, ND (EF5)', '2026-04-17_upper_midwest': '17 Apr 2026 - Upper Midwest outbreak',
           '2026-04-23_enid': '23 Apr 2026 - Enid, OK (EF4)', '2026-06-11_chicago': '11 Jun 2026 - Chicago area outbreak',
-          '2024-09-29_martinsville': '29 Sep 2024 - Martinsville, VA'}
+          '2024-09-29_martinsville': '29 Sep 2024 - Martinsville, VA',
+          '2013-05-31_el_reno': '31 May 2013 - El Reno, OK'}
 
 
 def nm(la1, lo1, la2, lo2):

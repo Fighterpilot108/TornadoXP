@@ -14,9 +14,15 @@ surveyed beside it (the points carry no link to their path, so they are matched 
 point nearby takes the lower of its neighbours' ratings, so a path is never drawn stronger than its survey found;
 the path's own rating caps everything, and each piece shows the strongest rating within SMOOTH_KM. EFU (unknown) counts as EF0. A path whose end time is broken (before the
 start or hours later) gets one from its length at DEFAULT_MPH.
+
+Older scenarios (the toolkit has no paths before about 2015): when it returns none, the paths come from SPC's
+official tornado database instead (www.spc.noaa.gov/wcm, one CSV for all years, cached in scenario_cache/spc/):
+start and end point (a straight line), start time, rating, width and length; the end time comes from the length at
+DEFAULT_MPH. tools/manual_tracks.json can then replace a path's line (waypoints traced from the survey map), its
+end time and its rating along the path, per scenario (the El Reno tornado of 31 May 2013 is replayed at EF5).
 Standard library only.
 """
-import datetime, json, math, os, sys, urllib.parse, urllib.request
+import csv, datetime, json, math, os, sys, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, 'scenario_cache', 'dat')
@@ -27,6 +33,9 @@ MATCH_KM = 0.6      # a damage point belongs to a path within (half width + this
 DEFAULT_MPH = 30.0  # forward speed for a path with a broken end time
 MAX_HOURS = 3.0
 SMOOTH_KM = 0.4     # a piece shows the strongest damage within this distance along the path
+SPC_URL = 'https://www.spc.noaa.gov/wcm/data/1950-2023_actual_tornadoes.csv'
+SPC_CSV = os.path.join(ROOT, 'scenario_cache', 'spc', '1950-2023_actual_tornadoes.csv')
+MANUAL = os.path.join(ROOT, 'tools', 'manual_tracks.json')
 
 
 def iso(t):
@@ -91,6 +100,79 @@ def project(line, la, lo):
         if d < best[0]:
             best = (d, i)
     return best
+
+
+def spc_tracks(name, box, t0, t1):
+    """Paths from SPC's tornado database for the box and window (whole tracks only: sg 1), with
+    tools/manual_tracks.json applied."""
+    latS, latN, lonW, lonE = box
+    if not os.path.isfile(SPC_CSV):
+        os.makedirs(os.path.dirname(SPC_CSV), exist_ok=True)
+        req = urllib.request.Request(SPC_URL, headers=UA)
+        with urllib.request.urlopen(req, timeout=300) as r:
+            open(SPC_CSV + '.part', 'wb').write(r.read())
+        os.replace(SPC_CSV + '.part', SPC_CSV)
+    manual = {}
+    if os.path.isfile(MANUAL):
+        for m in json.load(open(MANUAL, encoding='utf-8')).get(name, []):
+            manual[int(m['spc_om'])] = m
+    tracks = []
+    for row in csv.DictReader(open(SPC_CSV, encoding='utf-8', errors='replace')):
+        if row.get('sg') != '1':
+            continue
+        try:
+            yr, mo, dy = int(row['yr']), int(row['mo']), int(row['dy'])
+            hh, mm, ss = (int(x) for x in row['time'].split(':'))
+            tz = row.get('tz', '3')
+            off = 0 if tz == '9' else 6  # 3 = CST (the database's own time zone), 9 = GMT
+            ts = datetime.datetime(yr, mo, dy, hh, mm, ss, tzinfo=datetime.timezone.utc).timestamp() + off * 3600
+            if ts < t0 - 2 * 3600 or ts > t1:
+                continue
+            sla, slo, ela, elo = (float(row[k]) for k in ('slat', 'slon', 'elat', 'elon'))
+            length_mi, width = float(row['len']), int(float(row['wid']))
+            mag = int(row['mag'])
+        except (KeyError, ValueError):
+            continue
+        if ela == 0 or elo == 0 or km(sla, slo, ela, elo) < 0.05:  # no end point (or the same): its length to the ENE
+            d = max(0.3, length_mi * 1.609)
+            ela, elo = sla + d * 0.34 / 111.32, slo + d * 0.94 / (111.32 * math.cos(math.radians(sla)))
+        line = [(sla, slo), (ela, elo)]
+        om = int(row['om'])
+        m = manual.get(om, {})
+        if m.get('waypoints'):
+            line = [(q[0], q[1]) for q in m['waypoints']]
+        if not any(latS <= la <= latN and lonW <= lo <= lonE for la, lo in line):
+            continue
+        length_km = sum(km(*a, *b) for a, b in zip(line, line[1:]))
+        te = parse_iso(m['end']) if m.get('end') else ts + max(60.0, max(length_km, length_mi * 1.609) / (DEFAULT_MPH * 1.609) * 3600)
+        if te < t0:
+            continue
+        rating = int(m.get('rating', 0 if mag < 0 else mag))
+        line = resample(line)
+        n = len(line) - 1
+        seg = [rating] * n
+        if m.get('ef_profile'):  # [[fraction along the path, EF from there on], ...]
+            cum, acc = [0.0], 0.0
+            for a, b2 in zip(line, line[1:]):
+                acc += km(*a, *b2)
+                cum.append(acc)
+            for i in range(n):
+                f = cum[i] / max(1e-6, acc)
+                for frac, e in m['ef_profile']:
+                    if f >= frac:
+                        seg[i] = int(e)
+        st = row.get('st', '')
+        nm_ = m.get('name', '')
+        tracks.append({
+            'id': ('%s %s %s' % (m.get('wfo', st), iso(ts)[11:16].replace(':', ''), nm_)).strip(),
+            'wfo': m.get('wfo', ''), 'name': nm_, 'start': iso(ts), 'end': iso(te),
+            'rating': rating, 'rating_text': m.get('rating_text', 'EF%d' % rating if mag >= 0 else 'EFU'),
+            'width_yd': width, 'length_mi': round(length_km / 1.609, 2), 'injuries': int(row.get('inj') or 0),
+            'deaths': int(row.get('fat') or 0), 'damage_points': 0,
+            'note': m.get('note', 'SPC tornado database: straight line from start to end, end time from length'),
+            'path': [[round(la, 5), round(lo, 5), (seg[i] if i < n else seg[-1])] for i, (la, lo) in enumerate(line)],
+        })
+    return tracks
 
 
 def main():
@@ -180,8 +262,15 @@ def main():
             'damage_points': used, 'note': note,
             'path': [[round(la, 5), round(lo, 5), (seg[i] if i < n else seg[-1])] for i, (la, lo) in enumerate(line)],
         })
+    source = 'NWS Damage Assessment Toolkit (post-event damage surveys, preliminary), via tools/dat_tracks.py'
+    if not tracks:  # an older scenario: the toolkit has no paths before about 2015
+        tracks = spc_tracks(name, meta['box'], t0, t1)
+        if tracks:
+            source = 'SPC tornado database (official records: start/end points, rating, width), via tools/dat_tracks.py'
+            if os.path.isfile(MANUAL):
+                source += '; some paths traced or re-rated in tools/manual_tracks.json'
     tracks.sort(key=lambda t: t['start'])
-    out = {'source': 'NWS Damage Assessment Toolkit (post-event damage surveys, preliminary), via tools/dat_tracks.py',
+    out = {'source': source,
            'note': 'path = [lat, lon, EF of the piece from this point to the next]; times UTC',
            'tracks': tracks}
     dst = os.path.join(sdir, 'damage.json')

@@ -8,7 +8,7 @@
 //    puts it elsewhere is blended in over feed.blend_s (no jump); beyond feed.snap_km it snaps;
 //  * when its last warning ends the storm keeps moving for feed.grace_s (its cloud stays), then goes.
 // THE BRAIN (brain.cpp, docs/PLAN_brain.md) decides each warning: tornado or not, when it touches down, its peak
-// EF (shape: EF0-1 rope, EF2-3 cone, EF4-5 wedge) and how long it lives. Rope-out when its life is over or when
+// EF (shape: EF0-1 rope, EF2-4 cone, EF5 wedge) and how long it lives. Rope-out when its life is over or when
 // the storm's warnings end. Radar storms spawn only inside the SPC tornado outlook area (the gate, SyncRadar).
 // Every storm has its own 3-D tornado (tornado.cpp decides how much of it is drawn by camera distance); the
 // focused storm's tornado is the selected one (cameras, preview window buttons).
@@ -86,8 +86,8 @@ double GroundElev(double lat, double lon, double prev) {
     return alt;
 }
 
-// shapes by EF (user, 2026-12-02): EF0-1 rope, EF2-3 cone, EF4-5 wedge
-Shape ShapeForEf(int ef) { return ef <= 1 ? Rope : ef <= 3 ? Cone : Wedge; }
+// shapes by EF (user, 2026-12-02; 2026-12-10: EF4 is a cone, only EF5 a wedge): EF0-1 rope, EF2-4 cone, EF5 wedge
+Shape ShapeForEf(int ef) { return ef <= 1 ? Rope : ef <= 4 ? Cone : Wedge; }
 
 // how strongly a warning is worded: 0 radar indicated, +1 tagged (observed ...), +1 considerable / PDS,
 // +1 catastrophic / emergency. A warning is decided again when its level rises (an update upgrades it).
@@ -176,10 +176,15 @@ float DyingFrac(const Storm& s) {
     return std::clamp(s.stageT / (RopeOutS() + LiftS()), 0.0f, 1.0f);
 }
 
+// The user's dice mode (live mode): realistic, boosted or max. Scenarios always use historical (user 2026-12-10).
 int BrainModeNow() {
     const int m = gState.brainMode >= 0 ? gState.brainMode : int(std::lround(Tune("brain.mode", 0)));
-    return std::clamp(m, 0, kBrainModes - 1);
+    return m >= kBrainRealistic && m <= kBrainMax ? m : int(kBrainRealistic);
 }
+// a historical scenario is playing (not live mode); brain.scenario_dice 1 (testing, tools/vizscen.py) rolls brain.mode's
+// dice there instead of replaying the damage paths
+static bool InScenario() { return gState.radarMode && !FeedLive(); }
+static bool ScenarioDice() { return Tune("brain.scenario_dice", 0) > 0.5f; }
 
 // ---- Historical brain mode: a scenario's surveyed damage paths (damage.json, tools/dat_tracks.py) make the
 // tornadoes. Each path's tornado touches down at the path's start time, moves along the path at the survey's pace,
@@ -198,9 +203,10 @@ struct HistPath {
 };
 std::vector<HistPath> sHist;
 
-bool HistOn() { return gState.radarMode && !FeedLive() && !sHist.empty() && BrainModeNow() == kBrainHistorical; }
-// the dice: historical falls back to realistic where it has no paths (live mode, a scenario without damage.json)
-int DiceMode() { return BrainModeNow() == kBrainHistorical ? int(kBrainRealistic) : BrainModeNow(); }
+bool HistOn() { return InScenario() && !sHist.empty() && !ScenarioDice(); }
+// the dice: live mode (and the plain feed) use the user's mode; in a scenario they only decide what the damage paths
+// do not cover (Debug Add storm / Test warning, a scenario without damage.json), as realistic
+int DiceMode() { return InScenario() && !ScenarioDice() ? int(kBrainRealistic) : BrainModeNow(); }
 
 double HistTotalKm(const HistPath& p) { return p.pts.back().km; }
 // where the tornado is on its path at time t (start / end outside the path's times)
@@ -787,8 +793,15 @@ const char* StageName(const Storm& s) {
     }
 }
 
+// Quiet start (user, 2026-12-11): for the first seconds of a scenario (sirens: siren.start_delay_s, the weather radio:
+// radio.start_delay_s, both 45) neither sounds, so the start (the weather rebuild and its freeze) settles first.
+// Counted in sim frame time from the scenario's start; live mode is never quiet.
+static double sScenRunS = 0;
+bool ScenarioStartQuiet(float seconds) { return gState.feedMode && InScenario() && sScenRunS < seconds; }
+
 void StormsUpdate(float dt) {
     if (!gState.feedMode || !FeedRunning()) return;
+    sScenRunS += dt;
     if (FeedTakeRestart()) {  // storms placed on the old clock would jump along their tracks: start over
         Log("Feed: storms cleared for the new scenario");
         StormsClear();
@@ -1019,7 +1032,9 @@ void StormsUpdate(float dt) {
             s.emergency = ref->emergency;
         }
         (void)warnedSince;
-        if (warned && !HistOn()) BrainStep(s, activeNow, now);
+        // historical: the damage paths make the tornadoes; a Debug Add storm / Test warning (MAN.*) still rolls the dice
+        const bool manual = s.warnKey.rfind("MAN.", 0) == 0 && s.hist < 0;
+        if (warned && (!HistOn() || manual)) BrainStep(s, activeNow, now);
         if (!warned && s.warned) {
             s.endedAt = now;
             if (s.torPending) {
@@ -1244,6 +1259,7 @@ bool ScenarioModeStart(const std::string& name, bool camera) {
     StormsClear();
     const std::string dir = (std::filesystem::path(gPluginDir) / "scenarios" / std::filesystem::u8path(name)).u8string();
     HistLoad(std::filesystem::u8path(dir) / "damage.json");
+    sScenRunS = 0;  // the quiet start counts from here
     if (!FeedStartScenario(dir)) return false;
     if (!RadarStart(dir)) {
         FeedStop();

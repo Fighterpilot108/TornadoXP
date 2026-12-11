@@ -28,10 +28,11 @@ struct BrainOut {
     std::string Describe() const;
 };
 
-// mode 0 realistic, 1 boosted, 2 max, 3 historical (brain.mode); seed: brain.seed (0 = default dice)
+// dice modes (live mode, the user's choice; brain.mode): 0 realistic, 1 boosted, 2 max; seed: brain.seed (0 = default dice)
 // max: every warning makes a tornado (cyclic re-rolls keep their brain.cycle_mul odds), EF mix as boosted
-// historical: a scenario's surveyed damage paths (damage.json) make the tornadoes, not the dice (storms.cpp); where
-// there are none (live mode, a scenario without paths) the dice roll as realistic
+// historical (not a choice, user 2026-12-10): scenarios always let their surveyed damage paths (damage.json) make the
+// tornadoes, not the dice (storms.cpp); what the paths do not cover (Debug warnings, a scenario without paths) rolls
+// as realistic. brain.scenario_dice 1 (testing) rolls brain.mode's dice in scenarios instead.
 enum { kBrainRealistic = 0, kBrainBoosted = 1, kBrainMax = 2, kBrainHistorical = 3, kBrainModes = 4 };
 const char* BrainModeName(int mode);
 BrainOut BrainDecide(const BrainIn& in, int mode, unsigned seed);

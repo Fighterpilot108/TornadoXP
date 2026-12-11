@@ -32,7 +32,7 @@ static XPWidgetID sChkFunnel = nullptr, sChkDebris = nullptr, sChkPause = nullpt
 static XPWidgetID sCapSender = nullptr, sCapRadar = nullptr;
 static size_t sScenIdx = 0;
 static XPWidgetID sCapFeed = nullptr, sCapStorms = nullptr, sCapFocus = nullptr, sCapFocus2 = nullptr;
-static XPWidgetID sChkLabels = nullptr, sChkTruth = nullptr, sChkCells = nullptr, sChkEnded = nullptr, sChkFreeze = nullptr;
+static XPWidgetID sChkLabels = nullptr, sChkTruth = nullptr, sChkCells = nullptr, sChkEnded = nullptr;
 static XPWidgetID sChkOutlook = nullptr, sCapOutlook = nullptr;
 static XPWidgetID sBtnBrain = nullptr, sCapBrain = nullptr;
 static XPWidgetID sBtnRadio = nullptr, sBtnRange = nullptr, sCapRadio = nullptr;
@@ -43,9 +43,9 @@ static XPWidgetID sBtnTestKt = nullptr;
 static float sTestKt = -1;  // wind test speed (kt); -1: test.speed_kt from tornado.cfg
 static float TestKt() { return sTestKt >= 0 ? sTestKt : Tune("test.speed_kt", 30); }
 static void FeedColumn(int L, int T);
-static int BrainModeUi() {
+static int BrainModeUi() {  // live mode's dice: realistic, boosted, max (scenarios always historical)
     const int m = gState.brainMode >= 0 ? gState.brainMode : int(std::lround(Tune("brain.mode", 0)));
-    return std::clamp(m, 0, kBrainModes - 1);
+    return m >= kBrainRealistic && m <= kBrainMax ? m : int(kBrainRealistic);
 }
 
 
@@ -94,7 +94,6 @@ static int Handler(XPWidgetMessage msg, XPWidgetID win, intptr_t p1, intptr_t p2
         else if (id == sChkCells) gState.mapCells = on;
         else if (id == sChkEnded) gState.mapEnded = on;
         else if (id == sChkOutlook) gState.mapOutlook = on;
-        else if (id == sChkFreeze) { gState.freezeAircraft = on; PreviewApplyFreeze(); }
         else return 0;
         UiRefresh();
         return 1;
@@ -208,7 +207,8 @@ void UiRefresh() {
         std::string o = FeedRunning() ? OutlookDescribe(FeedNow()) : std::string();
         if (StormsGateHeld() > 0) o += "; " + std::to_string(StormsGateHeld()) + " held back";
         XPSetWidgetDescriptor(sCapOutlook, o.c_str());
-        XPSetWidgetDescriptor(sBtnBrain, (std::string("Brain: ") + BrainModeName(BrainModeUi())).c_str());
+        XPSetWidgetDescriptor(sBtnBrain, (std::string("Brain: ") +
+                                          BrainModeName(StormsHistoricalPaths() > 0 ? int(kBrainHistorical) : BrainModeUi())).c_str());
         XPSetWidgetDescriptor(sCapBrain, gState.brainSeedAdd ? ("dice +" + std::to_string(gState.brainSeedAdd)).c_str() : "");
         XPSetWidgetDescriptor(sBtnRadio, RadioOn() ? "Radio: on" : "Radio: off");
         XPSetWidgetDescriptor(sBtnRange, ("Range: " + RadioRangeLabel()).c_str());
@@ -293,8 +293,8 @@ static void FeedColumn(int L, int T) {
     y += 26;
     // tornado brain: realistic -> boosted -> max odds, and new dice (warnings decided from now on)
     Button(10, y, 116, "Brain: realistic", [] {
-        gState.brainMode = (BrainModeUi() + 1) % kBrainModes;
-        Log(std::string("Brain: ") + BrainModeName(BrainModeUi()) + " mode (warnings decided from now on)");
+        gState.brainMode = (BrainModeUi() + 1) % (kBrainMax + 1);  // live mode's dice; scenarios stay historical
+        Log(std::string("Brain: live mode ") + BrainModeName(BrainModeUi()) + " (warnings decided from now on)");
     });
     sBtnBrain = sBtns.back().id;
     Button(132, y, 116, "Reroll dice", [] {
@@ -375,8 +375,7 @@ static void FeedColumn(int L, int T) {
     sChkCells = Check(220, y, "Cell outlines", gState.mapCells, 100);
     y += 24;
     sChkEnded = Check(10, y, "Ended warnings", gState.mapEnded, 110);
-    sChkFreeze = Check(160, y, "Freeze aircraft", gState.freezeAircraft, 110);
-    sChkOutlook = Check(290, y, "Outlook", gState.mapOutlook, 60);
+    sChkOutlook = Check(160, y, "Outlook", gState.mapOutlook, 60);
     y += 24;
     sCapOutlook = Caption(10, y, 360, "");
     sParent = sWin;

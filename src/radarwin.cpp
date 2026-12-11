@@ -199,9 +199,9 @@ struct Button {
 enum Id {
     kNone, kClose, kPopOut, kTabRadar, kTabSettings, kGoLive, kScenario, kStop, kTRadar, kTCounties, kTWarnings,
     kTRings, kDarkMode, kR25, kR50, kR100, kR250, kCenter, kReplay, kSkip, kRStop, kRadioOn, kBrain0, kBrain1,
-    kBrain2, kBrain3, kShowText, kTTowns, kAck, kShowDisc, kWin0, kWin1, kWin2, kRad25, kRad50, kRad100, kRad250, kRadAll,
-    kLive100, kLive250, kSirensOn, kRoarOn, kWindsOn, kFreeze, kTabScen, kComboBtn, kApUp, kApDown, kStepBack, kLoopPlay,
-    kStepFwd, kPlayScen, kPickAny, kPickPaved, kPvZoom0, kPvZoom1, kPvZoom2, kPvZoom3, kSpawnAny, kSpawnPaved, kSpawn, kTCancelled, kRow0 = 100, kApRow0 = 300, kScenRow0 = 600
+    kBrain2, kShowText, kTTowns, kAck, kShowDisc, kWin0, kWin1, kWin2, kRad25, kRad50, kRad100, kRad250, kRadAll,
+    kLive100, kLive250, kSirensOn, kRoarOn, kWindsOn, kKeepReload, kMarkTor, kTabScen, kComboBtn, kStepBack, kLoopPlay,
+    kStepFwd, kPlayScen, kPickAny, kPickPaved, kPvZoom0, kPvZoom1, kPvZoom2, kPvZoom3, kSpawnAny, kSpawnPaved, kSpawn, kTCancelled, kPvRadar, kRow0 = 100, kQsRow0 = 300, kScenRow0 = 600
 };
 
 struct TextItem {
@@ -483,22 +483,21 @@ void BuildSettings() {
     sSliders.clear();
     UserSettings& g = gSettings;
     // column 1
-    GroupBox(10, kTop, 410, 176, "Tornado brain");
+    // live mode only: scenarios always replay the real tornadoes (user 2026-12-10)
+    GroupBox(10, kTop, 410, 176, "Tornado brain (live mode)");
     Check(24, kTop + 24, kBrain0, "Realistic", g.brainMode == 0, true);
     Check(24, kTop + 50, kBrain1, "Boosted", g.brainMode == 1, true);
     Check(24, kTop + 76, kBrain2, "Max", g.brainMode == 2, true);
-    Check(24, kTop + 102, kBrain3, "Historical (scenarios)", g.brainMode == 3, true);
     static const char* kBrainNote[] = {"Realistic: Follows realistic tornado statistics.", "Boosted: Boosts tornado spawn chance.",
-                                       "Max: Every warning spawns a tornado.",
-                                       "Historical: Scenarios replay the real tornadoes along their surveyed damage paths. Live mode uses Realistic."};
-    Note(24, kTop + 132, 380, kBrainNote[std::clamp(g.brainMode, 0, 3)]);
+                                       "Max: Every warning spawns a tornado."};
+    Note(24, kTop + 106, 380, kBrainNote[std::clamp(g.brainMode, 0, 2)]);
     GroupBox(10, kTop + 186, 410, 130, "Window");
     Check(24, kTop + 210, kWin0, "Floating in X-Plane", g.windowMode == 0, true);
     Check(24, kTop + 236, kWin1, "Popped out (own window)", g.windowMode == 1, true);
     Check(24, kTop + 262, kWin2, InVr() ? "VR" : "VR (when X-Plane is in VR)", g.windowMode == 2, true);
     GroupBox(10, kTop + 326, 410, 170, "About");
-    Text(24, kTop + 350, "TornadoXP 1.0.2 - not a warning system", T().text);
-    Note(24, kTop + 372, 380, "Do not use for real-world safety decisions. Radar: NOAA MRMS. Warnings and outlook: IEM (Iowa State). Damage paths: NWS damage surveys. "
+    Text(24, kTop + 350, "TornadoXP 1.0.3 - not a warning system", T().text);
+    Note(24, kTop + 372, 380, "Do not use for real-world safety decisions. Radar: NOAA MRMS (2013: NEXRAD via IEM). Warnings and outlook: IEM (Iowa State). Damage paths: NWS damage surveys, SPC. "
                               "Counties and towns: US Census Bureau. Sirens: OpenStreetMap (ODbL).");
     Btn(24, kTop + 450, 150, 30, kShowDisc, "Show disclaimer", false);
     // column 2
@@ -521,10 +520,18 @@ void BuildSettings() {
     Btn(874, kTop + 44, 90, 28, kLive100, "100 NM", g.liveRangeNm == 100);
     Btn(968, kTop + 44, 90, 28, kLive250, "250 NM", g.liveRangeNm == 250);
     Note(874, kTop + 82, kW - 900, "Radar: NOAA MRMS. Warnings and outlook: IEM (Iowa State). Takes effect at the next Go Live.");
-    GroupBox(860, kTop + 140, kW - 870, 170, "Flight");
+    GroupBox(860, kTop + 140, kW - 870, 110, "Flight");
     Check(874, kTop + 164, kWindsOn, "Tornado winds affect the aircraft", g.windsOn, false);
     SliderW(874, kTop + 190, kW - 900, "Wind strength", &g.windStrength, 0, 300, g.windsOn);
-    Check(874, kTop + 254, kFreeze, "Freeze aircraft while watching", g.freeze, false);
+    GroupBox(860, kTop + 260, kW - 870, 130, "Aircraft changes");
+    Check(874, kTop + 284, kKeepReload, "Keep the scenario or live mode running", g.keepOnReload, false);
+    Note(874, kTop + 312, kW - 900, g.keepOnReload
+             ? "Loading another aircraft or flight keeps it running. A scenario stops if X-Plane's date and time leave "
+               "the scenario's time span."
+             : "Loading another aircraft or flight stops the scenario or live mode.");
+    GroupBox(860, kTop + 400, kW - 870, 80, "Radar map");
+    Check(874, kTop + 424, kMarkTor, "Mark tornadoes on the radar map", g.markTornadoes, false);
+    Note(874, kTop + 450, kW - 900, "Shows where each tornado is on the ground, with its rating.");
     Text(430, kTop + 486, "Changes take effect right away and are saved for next time.", T().note);
 }
 
@@ -600,6 +607,101 @@ void BuildDisclaimer() {
     sAckBtn = {sDiscX + bx, sDiscY + by, 140, 30, kAck};
 }
 
+// ------------------------------------------------------------------ welcome box (user, 2026-12-11)
+// After the disclaimer, once: the first choices (tornado brain, tornado markers, weather radio, aircraft winds, dark
+// mode), drawn like the disclaimer over the window; Done saves them (setup_done). All are on the Settings tab too.
+enum { kWelNone, kWelBrain0, kWelBrain1, kWelBrain2, kWelMarks, kWelRadio, kWelWinds, kWelDark, kWelDone };
+constexpr int kWelW = 600, kWelH = 372;
+Surf sWel;
+Tex sWelTex;
+std::string sWelKey;
+std::vector<TextItem> sWelTexts;  // dialog coords
+std::vector<Button> sWelBtns;     // dialog coords
+int sWelX = 0, sWelY = 0, sWelHeld = kWelNone;
+bool WelcomeUp() { return gSettings.ackVersion >= kDisclaimerVersion && !gSettings.setupDone; }
+
+void BuildWelcome() {
+    const Theme& t = T();
+    const UserSettings& g = gSettings;
+    sWelX = (kW - kWelW) / 2, sWelY = (kH - kWelH) / 2;
+    sWel.Resize(kWelW, kWelH);
+    sWelTexts.clear();
+    sWelBtns.clear();
+    Raised(sWel, 0, 0, kWelW, kWelH, t);
+    sWel.Fill(3, 3, kWelW - 6, kTitleH, t.title);
+    sWelTexts.push_back({9, 7, "Welcome to TornadoXP", t.titleText, true});
+    const u32 ink = g.dark ? C(230, 230, 230) : C(0, 0, 0);
+    auto box = [&](int x, int y, int id, const std::string& label, bool on, bool radio) {
+        Sunk(sWel, x, y, 13, 13, t, t.well);
+        if (on) {
+            if (radio) sWel.Fill(x + 4, y + 4, 5, 5, ink);
+            else
+                for (int k = 0; k < 3; ++k) sWel.Line(x + 3, y + 5 + k, x + 5, y + 7 + k, ink), sWel.Line(x + 5, y + 7 + k, x + 9, y + 3 + k, ink);
+        }
+        sWelBtns.push_back({x - 2, y - 4, TextW(label) + 26, 22, id});
+        sWelTexts.push_back({x + 20, y, label, t.text});
+    };
+    int y = 40;
+    sWelTexts.push_back({20, y, "A few choices to start with. You can change them any time on the Settings tab.", t.text});
+    y += 30;
+    sWelTexts.push_back({20, y, "Tornado brain (live mode): how often warned storms make tornadoes", t.text, true});
+    y += 24;
+    box(30, y, kWelBrain0, "Realistic - follows real tornado statistics (most warnings have none)", g.brainMode == 0, true);
+    y += 22;
+    box(30, y, kWelBrain1, "Boosted - more warned storms make tornadoes", g.brainMode == 1, true);
+    y += 22;
+    box(30, y, kWelBrain2, "Max - every tornado warning makes a tornado", g.brainMode == 2, true);
+    y += 22;
+    sWelTexts.push_back({50, y, "Scenarios always replay historical tornado tracks.", t.note});
+    y += 32;
+    sWelTexts.push_back({20, y, "Other choices", t.text, true});
+    y += 24;
+    box(30, y, kWelMarks, "Mark tornadoes on the radar map (recommended off for a more authentic experience)", g.markTornadoes, false);
+    y += 24;
+    box(30, y, kWelRadio, "Weather Radio", g.radioOn, false);
+    y += 24;
+    box(30, y, kWelWinds, "Tornado winds can push and throw your aircraft", g.windsOn, false);
+    y += 24;
+    box(30, y, kWelDark, "Dark mode for the Radar Station", g.dark, false);
+    const int bx = (kWelW - 140) / 2, by = kWelH - 44;
+    const bool down = sWelHeld == kWelDone;
+    if (down) Pressed(sWel, bx, by, 140, 30, t);
+    else Raised(sWel, bx, by, 140, 30, t);
+    sWelTexts.push_back({bx + (down ? 1 : 0), by + (30 - FontH()) / 2 + (down ? 1 : 0), "Done", t.text, false, true, 140});
+    sWelBtns.push_back({bx, by, 140, 30, kWelDone});
+}
+
+int WelcomeHit(int lx, int ly) {  // window coords -> the welcome button there, kWelNone if none
+    for (const Button& b : sWelBtns)
+        if (lx >= sWelX + b.x && lx < sWelX + b.x + b.w && ly >= sWelY + b.y && ly < sWelY + b.y + b.h) return b.id;
+    return kWelNone;
+}
+
+void WelcomePress(int id) {
+    UserSettings& g = gSettings;
+    switch (id) {
+        case kWelBrain0: case kWelBrain1: case kWelBrain2: g.brainMode = id - kWelBrain0; break;
+        case kWelMarks: g.markTornadoes = !g.markTornadoes; break;
+        case kWelRadio: g.radioOn = !g.radioOn; break;
+        case kWelWinds: g.windsOn = !g.windsOn; break;
+        case kWelDark: g.dark = !g.dark; break;
+        case kWelDone: {
+            g.setupDone = true;
+            static const char* kB[] = {"realistic", "boosted", "max"};
+            char b[220];
+            std::snprintf(b, sizeof b, "Radar Station: welcome choices - brain %s, tornado marks %s, radio %s, aircraft winds %s, dark mode %s",
+                          kB[std::clamp(g.brainMode, 0, 2)], g.markTornadoes ? "on" : "off", g.radioOn ? "on" : "off",
+                          g.windsOn ? "on" : "off", g.dark ? "on" : "off");
+            Log(b);
+            break;
+        }
+        default: return;
+    }
+    SettingsApply();
+    SettingsSave();
+    sChromeKey.clear();
+}
+
 // ------------------------------------------------------------------ town names (US Census places)
 struct Place { float lat, lon; int pop; std::string name; };
 std::vector<Place> sPlaces;
@@ -624,6 +726,7 @@ void LoadPlaces() {
 // ------------------------------------------------------------------ chrome
 void BuildScenTab();
 void BuildSpawnBox(int y);
+void TornadoMark(Surf& s, int cx, int cy);  // Settings > Radar map: a tornado on the ground
 
 void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string& selKey) {
     sButtons.clear();
@@ -725,6 +828,12 @@ void BuildChrome(const std::vector<const FeedWarning*>& warns, const std::string
             AirportMark(sChrome, kLegX + 11, y + 9, 360, 1);
             Text(kLegX + 28, y - 4, "AIRPORT", t.text);
             Text(kLegX + 28, y + 11, "5000+ FT", t.text);
+            y += 30;
+        }
+        if (gSettings.markTornadoes) {  // Settings > Radar map: tornadoes on the ground
+            TornadoMark(sChrome, kLegX + 11, y + 9);
+            Text(kLegX + 28, y - 4, "TORNADO", t.text);
+            Text(kLegX + 28, y + 11, "ON GROUND", t.text);
             y += 30;
         }
 
@@ -939,6 +1048,21 @@ bool PlaceLabel(std::vector<std::array<int, 4>>& boxes, int x, int y, const std:
 
 void DrawSpawnOnScope(const View& v);
 void DrawBigAirports(const View& v, bool labels);
+// a tornado on the ground (as the X-Plane map layer: touchdown to rope-out)
+bool OnGround(const Storm& s) {
+    return s.stage == TorStage::Touchdown || s.stage == TorStage::OnGround || s.stage == TorStage::RopeOut;
+}
+// its mark (Settings > Radar map): a red triangle pointing down, white edge, black rim; (cx, cy) = the tornado
+void TornadoMark(Surf& s, int cx, int cy) {
+    auto tri = [&](double k) {
+        return std::vector<std::pair<double, double>>{{cx - 7 * k, cy - 5 * k}, {cx + 7 * k, cy - 5 * k}, {double(cx), cy + 7 * k}};
+    };
+    s.FillPoly(tri(1.45), C(0, 0, 0));
+    const auto p = tri(1.0);
+    s.FillPoly(p, C(255, 32, 32));
+    for (size_t k = 0; k < 3; ++k) s.Line(p[k].first, p[k].second, p[(k + 1) % 3].first, p[(k + 1) % 3].second, C(255, 255, 255));
+}
+
 void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, const std::string& selKey, bool flashOn,
                   double acLat, double acLon, float hdg) {
     sScopeSurf = sBase;
@@ -1001,6 +1125,18 @@ void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, c
                                 C(200, 200, 200));
             }
         }
+    // tornadoes on the ground (Settings > Radar map): under the aircraft arrow; their ratings are placed below
+    std::vector<std::pair<int, int>> torAt;
+    std::vector<int> torEf;
+    if (gSettings.markTornadoes)
+        for (const Storm& s : StormList()) {
+            if (!OnGround(s)) continue;
+            const double x = v.X(s.torLon), y = v.Y(s.torLat);
+            if (x < -10 || y < -10 || x > kScope + 10 || y > kScope + 10) continue;
+            TornadoMark(sScopeSurf, int(std::lround(x)), int(std::lround(y)));
+            torAt.push_back({int(std::lround(x)), int(std::lround(y))});
+            torEf.push_back(std::clamp(s.ef, 0, 5));
+        }
     // aircraft: white arrow pointing along the heading
     const double h = hdg * kPi / 180.0, ch = std::cos(h), sh = std::sin(h);
     const double pts[4][2] = {{0, -11}, {7, 7}, {0, 2}, {-7, 7}};
@@ -1029,6 +1165,12 @@ void BuildOverlay(const View& v, const std::vector<const FeedWarning*>& warns, c
                 }
             }
         }
+    }
+    for (size_t k = 0; k < torAt.size(); ++k) {  // tornado ratings, right of their marks (town names keep clear)
+        const std::string label = "EF" + std::to_string(torEf[k]);
+        const int fh = FontH(), tx = torAt[k].first + 10, ty = torAt[k].second - fh / 2 - 1;
+        if (tx + TextW(label) <= kScope - 2 && tx >= 2 && ty >= 26 && ty + fh <= kScope - 2)
+            sScopeTexts.push_back({tx, ty, label, kWhite, true});
     }
     if (gSettings.showTowns) {
         // biggest first; a name is left out where it would overlap one already placed (or the ring labels)
@@ -1077,7 +1219,8 @@ void DrawScenTab(int l, int t, bool flashOn) {
     const bool anyHot = std::any_of(sc->warns.begin(), sc->warns.end(), [&](const ScenWarn& w) { return w.hot && w.b <= tt && tt < w.e; });
     const std::string key = sc->name + "|" + std::to_string(sScenIdx) + "|" + std::to_string(anyHot && flashOn) + "|" + (ap ? ap->id : "") +
                             "|" + std::to_string(sPickSerial) +
-                            "|" + std::to_string(sPvZoom) + "," + std::to_string(sPvLat) + "," + std::to_string(sPvLon);
+                            "|" + std::to_string(sPvZoom) + "," + std::to_string(sPvLat) + "," + std::to_string(sPvLon) +
+                            "|" + std::to_string(gSettings.scenShowRadar);
     if (key != sPrevKey || sPrevTex.id == 0) {
         sPrevKey = key;
         BuildPreview(*sc, tt, flashOn);
@@ -1114,8 +1257,11 @@ void DrawScenTab(int l, int t, bool flashOn) {
                                                 (ap->surf.empty() ? std::string() : ap->surf + ", ") + FtStr(ap->rwyFt) + " ft, " +
                                                 std::to_string(ap->nm) + " NM from " + sc->airport, rw - 28), th.text});
     }
-    DrawStr(l, t, {rx + 14, sy + 58, "Date: " + DateStr(tt), th.text});
-    DrawStr(l, t, {rx + 14, sy + 76, "Time: " + HhMm(tt) + " (" + LocalCdt(tt) + ")", th.text});
+    const double st = StartTime(*sc);  // a quick start's own time, else the scan shown
+    DrawStr(l, t, {rx + 14, sy + 58, "Date: " + DateStr(st), th.text});
+    DrawStr(l, t, {rx + 14, sy + 76, "Time: " + HhMm(st) + " (" + LocalCdt(st) + ")", th.text});
+    if (const QuickStart* q = CurQuick(*sc))
+        DrawStr(l, t, {rx + 14, sy + 94, Fit("Quick start: " + q->name, rw - 28), th.text, true});
     if (!sPendScen.empty()) DrawStr(l, t, {rx + 14, sy + 154, "Loading the flight...", th.text, true});
 }
 
@@ -1126,6 +1272,7 @@ void SetScenTimeFromX(int lx) {
         const double f = double(lx - kTimeX0 - 5) / double(kTimeX1 - kTimeX0 - 11);
         sScenIdx = std::clamp(int(std::lround(f * (n - 1))), 0, n - 1);
         sLoopPlay = false;
+        sQs = -1;  // your own time: the quick start goes (its airport stays)
     }
 }
 
@@ -1261,13 +1408,13 @@ void Draw(XPLMWindowID win, void*) {
     // chrome
     const UserSettings& g = gSettings;
     char ck[640];
-    std::snprintf(ck, sizeof ck, "%d%d%d%d%d%d%d%d%d%d|%s|%zu|%d|%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d|%d", g.dark, sTab, g.showRadar,
+    std::snprintf(ck, sizeof ck, "%d%d%d%d%d%d%d%d%d%d|%s|%zu|%d|%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d|%d", g.dark, sTab, g.showRadar,
                   g.showCounties, g.showWarnings, g.showRings, g.rangeIdx, FeedLive(), FeedScenario(), RadioOn(), sSel.c_str(),
                   warns.size(), g.brainMode, g.showTowns, g.radioOn, g.radioRangeNm, g.radioVol, g.liveRangeNm, g.windowMode,
-                  g.masterVol, g.sirensOn, g.sirenVol, g.roarOn, g.roarVol, g.windsOn, g.windStrength, g.freeze, g.ackVersion,
+                  g.masterVol, g.sirensOn, g.sirenVol, g.roarOn, g.roarVol, g.windsOn, g.windStrength, g.keepOnReload, g.markTornadoes, g.scenShowRadar, g.ackVersion,
                   int(InVr()), sSliderDrag);
     const std::string ckey = std::string(ck) + "|" + std::to_string(sScenSel) + "," + std::to_string(sScenAp) + "," +
-                             std::to_string(sApScroll) + "," + std::to_string(sComboOpen) + "," + std::to_string(sLoopPlay) + "," +
+                             std::to_string(sQs) + "," + std::to_string(sComboOpen) + "," + std::to_string(sLoopPlay) + "," +
                              std::to_string(sPickSerial) + "," + std::to_string(sPvZoom) + "," +
                              std::to_string(sSpawnSerial) + std::to_string(sSpawn.usePaved) + std::to_string(sPendLive) +
                              std::to_string(sPendScen.empty()) + std::to_string(g.showCancelled) +
@@ -1297,6 +1444,11 @@ void Draw(XPLMWindowID win, void*) {
                            std::to_string(int(v.X(acLon))) + "," + std::to_string(int(v.Y(acLat))) + "," + std::to_string(int(hdg / 3));
         for (const FeedWarning* w : warns) okey += w->key + w->productId;
         okey += "|c" + std::to_string(gSettings.showCancelled);
+        if (gSettings.markTornadoes) {  // a mark moves a pixel, or a rating changes: rebuild the overlay
+            const View ov{lastLat, lastLon, v.ppLat, v.ppLon};
+            for (const Storm& s : StormList())
+                if (OnGround(s)) okey += "|t" + std::to_string(int(ov.X(s.torLon))) + "," + std::to_string(int(ov.Y(s.torLat))) + "," + std::to_string(s.ef);
+        }
         for (const FeedWarning& w : FeedCancelledWarnings()) okey += w.key;
         if (okey != sOverKey) {
             sOverKey = okey;
@@ -1318,7 +1470,7 @@ void Draw(XPLMWindowID win, void*) {
         std::snprintf(top, sizeof top, "%s  %s  REFL  RANGE %d NM", mode.c_str(),
                       haveFrame ? HhMm(sFrame.t).c_str() : "NO RADAR", int(kRanges[gSettings.rangeIdx]));
         DrawStrBacked(l, t, {kScopeX + 8, kScopeY + 6, top, kGreen});
-        for (const TextItem& it : sScopeTexts) DrawStr(l, t, {kScopeX + it.x, kScopeY + it.y, it.s, it.col});
+        for (const TextItem& it : sScopeTexts) DrawStr(l, t, {kScopeX + it.x, kScopeY + it.y, it.s, it.col, it.bold});
         // selected warning
         const FeedWarning* sel = nullptr;
         for (const FeedWarning* w : warns)
@@ -1385,6 +1537,7 @@ void Draw(XPLMWindowID win, void*) {
                    : FeedScenario() ? "Scenario: " + FeedScenarioName()
                    : XPlaneOnRealTime() ? "No feed - Go Live or Play Scenario"
                                         : "No feed - Play Scenario (Go Live needs X-Plane on the real date and time)";
+    if (!FeedRunning() && !FeedStopMessage().empty()) st = FeedStopMessage();  // why the scenario stopped by itself
     if (haveFrame) st += " - radar " + HhMm(sFrame.t);
     if (FeedLiveWarningsDown()) st += " - WARNINGS SOURCE UNREACHABLE (retrying)";
     else if (FeedLiveWarningsBackup()) st += " - warnings via backup source (IEM down)";
@@ -1403,6 +1556,17 @@ void Draw(XPLMWindowID win, void*) {
         }
         sDiscTex.Draw(l + sDiscX, t - sDiscY, l + sDiscX + kDiscW, t - sDiscY - sDiscH);
         for (const TextItem& it : sDiscTexts) DrawStr(l + sDiscX, t - sDiscY, it);
+    } else if (WelcomeUp()) {  // then, once, the welcome box with the first choices
+        const UserSettings& g = gSettings;
+        char wk[64];
+        std::snprintf(wk, sizeof wk, "%d%d%d%d%d%d", g.dark, g.brainMode, g.markTornadoes, g.radioOn, g.windsOn, sWelHeld);
+        if (wk != sWelKey || sWelTex.id == 0) {
+            sWelKey = wk;
+            BuildWelcome();
+            sWelTex.Upload(sWel);
+        }
+        sWelTex.Draw(l + sWelX, t - sWelY, l + sWelX + kWelW, t - sWelY - kWelH);
+        for (const TextItem& it : sWelTexts) DrawStr(l + sWelX, t - sWelY, it);
     }
 
     // cost log every 30 s (CPU time of this callback); a single slow frame goes to the Perf log at once
@@ -1460,22 +1624,25 @@ void Press(int id, const std::vector<const FeedWarning*>& warns) {
         case kSirensOn: g.sirensOn = !g.sirensOn; break;
         case kRoarOn: g.roarOn = !g.roarOn; break;
         case kWindsOn: g.windsOn = !g.windsOn; break;
-        case kFreeze: g.freeze = !g.freeze; break;
+        case kKeepReload: g.keepOnReload = !g.keepOnReload; break;
+        case kMarkTor: g.markTornadoes = !g.markTornadoes; break;
         case kTabRadar: sTab = 0; break;
         case kTabSettings: sTab = 1; break;
         case kGoLive: LiveModeStart(); break;
         case kTabScen: sTab = 2, sComboOpen = false; break;
         case kComboBtn: sComboOpen = !sComboOpen; break;
-        case kApUp: sApScroll = std::max(0, sApScroll - kApRows / 2); break;
-        case kApDown: sApScroll += kApRows / 2; break;
         case kStepBack: case kStepFwd:
             if (Scen* sc = CurScen()) {
                 const int n = std::max(1, int(sc->frames.size()));
                 sScenIdx = (sScenIdx + (id == kStepFwd ? 1 : n - 1)) % n;
             }
             sLoopPlay = false;
+            sQs = -1;  // your own time: the quick start goes (its airport stays)
             break;
-        case kLoopPlay: sLoopPlay = !sLoopPlay; break;
+        case kLoopPlay:
+            sLoopPlay = !sLoopPlay;
+            if (sLoopPlay) sQs = -1;
+            break;
         case kSpawnAny: case kSpawnPaved:
             sSpawn.usePaved = id == kSpawnPaved;
             ++sSpawnSerial;
@@ -1489,10 +1656,15 @@ void Press(int id, const std::vector<const FeedWarning*>& warns) {
             break;
         case kPlayScen:
             if (Scen* sc = CurScen())
-                if (const ScenAirport* ap = CurAirport(*sc)) PlayScenario(*sc, *ap, ScenTime(*sc));
+                if (const ScenAirport* ap = CurAirport(*sc)) {
+                    const QuickStart* q = CurQuick(*sc);
+                    sPendMaxRain = q && q->maxRain;
+                    PlayScenario(*sc, *ap, StartTime(*sc));
+                }
             break;
         case kStop: FeedModeStop(); break;
         case kTRadar: gSettings.showRadar = !gSettings.showRadar; break;
+        case kPvRadar: gSettings.scenShowRadar = !gSettings.scenShowRadar; break;
         case kTCounties: gSettings.showCounties = !gSettings.showCounties; break;
         case kTWarnings: gSettings.showWarnings = !gSettings.showWarnings; break;
         case kTRings: gSettings.showRings = !gSettings.showRings; break;
@@ -1505,17 +1677,17 @@ void Press(int id, const std::vector<const FeedWarning*>& warns) {
         case kRStop: RadioStop(); break;
         case kRadioOn: g.radioOn = !g.radioOn; break;
         case kShowText: TextWinOpen(); break;
-        case kBrain0: case kBrain1: case kBrain2: case kBrain3:
+        case kBrain0: case kBrain1: case kBrain2:
             g.brainMode = id - kBrain0;
-            Log(std::string("Radar Station: tornado brain ") +
-                (id == kBrain0 ? "realistic" : id == kBrain1 ? "boosted" : id == kBrain2 ? "max" : "historical"));
+            Log(std::string("Radar Station: live mode tornado brain ") +
+                (id == kBrain0 ? "realistic" : id == kBrain1 ? "boosted" : "max"));
             break;
         default:
             if (id >= kScenRow0) {  // a scenario in the drop-down list
-                if (id - kScenRow0 != sScenSel) sScenSel = id - kScenRow0, sScenAp = -1, sScenIdx = 0, sApScroll = 0, sLoopPlay = false, sPick = MapPick{}, sPvZoom = 0;
+                if (id - kScenRow0 != sScenSel) sScenSel = id - kScenRow0, sScenAp = -1, sScenIdx = 0, sQs = -1, sLoopPlay = false, sPick = MapPick{}, sPvZoom = 0;
                 sComboOpen = false;
-            } else if (id >= kApRow0) {
-                sScenAp = id - kApRow0;
+            } else if (id >= kQsRow0) {
+                if (Scen* sc = CurScen()) ChooseQuick(*sc, id - kQsRow0);
             } else if (id >= kRow0 && size_t(id - kRow0) < warns.size()) {
                 sSel = warns[size_t(id - kRow0)]->key;  // select only; text via the button
             }
@@ -1545,6 +1717,21 @@ int Click(XPLMWindowID win, int x, int y, XPLMMouseStatus status, void*) {
             if (bt.id == sHeld) return lx >= bt.x && lx < bt.x + bt.w && ly >= bt.y && ly < bt.y + bt.h;
         return false;
     };
+    if (!modal && WelcomeUp()) {  // the welcome box: nothing else takes clicks until Done
+        if (status == xplm_MouseDown) {
+            sWelHeld = WelcomeHit(lx, ly);
+            if (sWelHeld == kWelNone && ly < 3 + kTitleH && !XPLMWindowIsPoppedOut(win))
+                sDrag = 1, sDragX = x, sDragY = y, sDragL = l, sDragT = t;
+        } else if (status == xplm_MouseUp) {
+            const int id = sWelHeld;
+            sWelHeld = kWelNone;
+            if (!sDrag && id != kWelNone && WelcomeHit(lx, ly) == id) WelcomePress(id);
+            if (sDrag && status == xplm_MouseUp) sDrag = 0;
+        } else if (sDrag) {
+            XPLMSetWindowGeometry(win, sDragL + (x - sDragX), sDragT + (y - sDragY), sDragL + (x - sDragX) + kW, sDragT + (y - sDragY) - kH);
+        }
+        return 1;
+    }
     if (status == xplm_MouseDown && modal) {
         if (inAck()) {
             sAckHeld = sHeldIn = true;
@@ -1695,11 +1882,6 @@ int Wheel(XPLMWindowID win, int x, int y, int wheel, int clicks, void*) {
     int l, t, r, b;
     XPLMGetWindowGeometry(win, &l, &t, &r, &b);
     const int lx = x - l, ly = t - y;
-    if (wheel == 0 && sTab == 2 && lx >= 20 && lx < 300 && ly >= kTop + 180 && ly < kTop + 180 + kApRows * 22 + 8) {
-        sApScroll = std::max(0, sApScroll - clicks * 3);
-        sChromeKey.clear();
-        return 1;
-    }
     if (wheel == 0 && sTab == 2 && lx >= kPrevX && lx < kPrevX + kPrev && ly >= kPrevY && ly < kPrevY + kPrev) {
         if (Scen* sc = CurScen()) SetPvZoom(*sc, sPvZoom + (clicks > 0 ? 1 : -1), lx - kPrevX, ly - kPrevY);
         sChromeKey.clear();
@@ -1719,7 +1901,7 @@ void Key(XPLMWindowID, char, XPLMKeyFlags, char, void*, int) {}
 int sCurX = 0, sCurY = 0;   // window coords (from the top left)
 double sCurT = 0;           // when the cursor callback last saw the mouse over a map
 bool OverMap(int lx, int ly) {
-    if (gSettings.ackVersion < kDisclaimerVersion) return false;
+    if (gSettings.ackVersion < kDisclaimerVersion || WelcomeUp()) return false;  // a box is over the map: normal pointer
     if (sTab == 0) return lx >= kScopeX && lx < kScopeX + kScope && ly >= kScopeY && ly < kScopeY + kScope;
     if (sTab == 2) return !sComboOpen && lx >= kPrevX && lx < kPrevX + kPrev && ly >= kPrevY && ly < kPrevY + kPrev;
     return false;
@@ -1977,7 +2159,70 @@ void TextWinOpen() {
 void TextWinHide() {
     if (sTextWin) XPLMSetWindowIsVisible(sTextWin, 0);
 }
+
+// ------------------------------------------------------------------ weather rebuild notice (user, 2026-12-11)
+// A Windows 95 message box in the top right of the screen, shown 1 s before a scenario start's apply-now send
+// (X-Plane freezes while it rebuilds its clouds) and hidden after the rebuild (preview.cpp decides when).
+constexpr int kNW = 400, kNH = 104;
+XPLMWindowID sNoteWin = nullptr;
+Surf sNoteSurf;
+Tex sNoteTex;
+std::string sNoteKey;
+
+void DrawNoteWin(XPLMWindowID win, void*) {
+    int l, t, r, b;
+    XPLMGetWindowGeometry(win, &l, &t, &r, &b);
+    const Theme& th = T();
+    const std::string key = std::to_string(gSettings.dark);
+    if (key != sNoteKey || sNoteTex.id == 0) {
+        sNoteKey = key;
+        sNoteSurf.Resize(kNW, kNH);
+        Raised(sNoteSurf, 0, 0, kNW, kNH, th);
+        sNoteSurf.Fill(3, 3, kNW - 6, kTitleH, th.title);
+        // the warning icon: a yellow triangle with a black edge and an exclamation mark
+        const double cx = 34, top = 38, bot = 74;
+        const std::vector<std::pair<double, double>> tri = {{cx, top}, {cx + 20, bot}, {cx - 20, bot}};
+        sNoteSurf.FillPoly(tri, C(0, 0, 0));
+        const std::vector<std::pair<double, double>> in = {{cx, top + 4}, {cx + 16, bot - 2}, {cx - 16, bot - 2}};
+        sNoteSurf.FillPoly(in, C(255, 214, 0));
+        sNoteSurf.Fill(int(cx) - 1, int(top) + 12, 3, 12, C(0, 0, 0));
+        sNoteSurf.Fill(int(cx) - 1, int(bot) - 8, 3, 3, C(0, 0, 0));
+        sNoteTex.Upload(sNoteSurf);
+    }
+    sNoteTex.Draw(l, t, l + kNW, t - kNH);
+    DrawStr(l, t, {9, 7, "TornadoXP", th.titleText, true});
+    DrawStr(l, t, {70, 40, "Rebuilding the weather", th.text, true});
+    DrawStr(l, t, {70, 60, "X-Plane will pause for a few seconds while it", th.text});
+    DrawStr(l, t, {70, 76, "draws the storms. Please wait.", th.text});
+}
+int NoteClick(XPLMWindowID, int, int, XPLMMouseStatus, void*) { return 1; }
 }  // namespace
+
+void RebuildNoticeShow(bool on) {
+    if (!on) {
+        if (sNoteWin) XPLMSetWindowIsVisible(sNoteWin, 0);
+        return;
+    }
+    int sl, st, sr, sb;
+    XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
+    const int l = sr - kNW - 24, t = st - 48;  // top right of the main screen
+    if (!sNoteWin) {
+        XPLMCreateWindow_t p{};
+        p.structSize = sizeof p;
+        p.left = l, p.top = t, p.right = l + kNW, p.bottom = t - kNH;
+        p.visible = 1;
+        p.drawWindowFunc = DrawNoteWin;
+        p.handleMouseClickFunc = NoteClick;
+        p.handleRightClickFunc = NoteClick;
+        p.decorateAsFloatingWindow = xplm_WindowDecorationNone;
+        p.layer = xplm_WindowLayerFloatingWindows;
+        sNoteWin = XPLMCreateWindowEx(&p);
+    } else {
+        XPLMSetWindowGeometry(sNoteWin, l, t, l + kNW, t - kNH);
+        XPLMSetWindowIsVisible(sNoteWin, 1);
+    }
+    XPLMBringWindowToFront(sNoteWin);
+}
 
 void RadarWinShow() {
     if (!sWin) {
@@ -2018,6 +2263,7 @@ void RadarWinUpdate(float dt) {
 void RadarWinFlightLoaded() {
     if (!sPendScen.empty() || sPendLive) sPendWait = 0;
 }
+bool RadarWinPendingStart() { return !sPendScen.empty() || sPendLive; }
 
 void RadarWinToggle() {
     if (sWin && XPLMGetWindowIsVisible(sWin)) XPLMSetWindowIsVisible(sWin, 0);

@@ -294,6 +294,14 @@ void FlightUpdate(float dt) {
     sNearId = nearId;
 }
 
+void FlightReset() {
+    if (sLaunchT0 >= 0) Log("Flight: new aircraft - launch cancelled");
+    sLaunchT0 = -1;
+    sLaunchId = 0;
+    sNearId = 0;
+    sPeakG = 0;
+}
+
 void FlightSetOn(bool on) {
     sOn = on;
     Log(on ? "Flight: tornado winds on" : "Flight: tornado winds off");

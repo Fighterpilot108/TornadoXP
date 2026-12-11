@@ -314,7 +314,7 @@ void RadioUpdate(float dt) {
         if (sReplayReq && sLast) {
             sReplayReq = false;
             if (Play(sLast)) Log("Radio: reading again " + sLast->label);
-        } else if (!sQueue.empty()) {
+        } else if (!sQueue.empty() && !ScenarioStartQuiet(Tune("radio.start_delay_s", 45))) {  // a scenario's quiet start
             StartNext(now);
         }
     }

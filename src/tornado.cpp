@@ -1412,6 +1412,12 @@ void TornadoArtLoaded() {
         t->Rebuild();
     }
 }
+// A new aircraft or flight while the storms carry on (Settings > Aircraft changes): X-Plane resets its particle
+// emitters when a flight loads, so the instances it already had stop emitting (no debris, particle funnel or
+// wall cloud; the card still draws). Rebuild every tornado's instances at its tier a few frames after the load.
+// Life cycle, shape and age are kept.
+static int sFlightRebuildIn = 0;  // frames until the rebuild (0 = none waiting)
+void TornadoFlightReloaded() { sFlightRebuildIn = 3; }
 void TornadoParamsChanged() {  // tuning reloaded: every tornado's numbers and card
     for (auto& t : sTw) t->ParamsChanged();
 }
@@ -1522,6 +1528,10 @@ static void CardsGc(float dt) {
 }
 
 void TornadoUpdate(float dt) {
+    if (sFlightRebuildIn > 0 && --sFlightRebuildIn == 0 && !sTw.empty()) {
+        for (auto& t : sTw) t->Rebuild();
+        Log("Tornadoes: " + std::to_string(sTw.size()) + " rebuilt after the new aircraft / flight (particles)");
+    }
     if (sTw.empty()) return;
     XPLMCameraPosition_t cam{};
     XPLMReadCameraPosition(&cam);

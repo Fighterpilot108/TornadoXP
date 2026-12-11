@@ -1,7 +1,8 @@
 // TornadoXP Radar Station - the Scenarios tab (included by radarwin.cpp inside its anonymous namespace).
 //
-// Pick a historical scenario, a start airport inside its area and a start time on a radar loop preview (real
-// radar, the tornado warnings in force, the tornadoes that were reported), then Play Scenario: a new flight with
+// Pick a historical scenario, then a quick start (a chosen airport and time near a tornado, quick_starts.json) or a
+// start time on the radar loop preview (real radar, the tornado warnings in force, the tornadoes that were reported)
+// and an airport by a right-click on the map, then Play Scenario: a new flight with
 // the current aircraft on that airport's longest runway, X-Plane's date and time set to the chosen moment and
 // real weather; once the flight has loaded, the scenario starts on X-Plane's clock.
 // Data per scenario: radar/index.json + frames, warnings/events.geojson, scenario.json (tools/scen_meta.py: label,
@@ -25,8 +26,15 @@ struct ScenWarn { std::string ev, st; double b = 0, e = 0; bool hot = false; std
 // a surveyed damage path (damage.json, tools/dat_tracks.py): drawn as far as the tornado had got at the preview time
 struct ScenPathPt { double lat = 0, lon = 0, km = 0; int ef = 0; };  // km: along the path; ef: of the piece to the next
 struct ScenDamage { std::string id; int rating = 0; double b = 0, e = 0, widthYd = 0; std::vector<ScenPathPt> pts; };
+// a quick start (user, 2026-12-10: replaces the start airport list): scenarios/<name>/quick_starts.json
+struct QuickStart {
+    std::string name, airport;
+    double t = 0;
+    bool maxRain = false;  // every storm at maximum rain (X-Plane's own lightning)
+};
 struct Scen {
     std::string name, label, title, airport;
+    std::vector<QuickStart> quick;
     double start = 0, end = 0;
     std::vector<ScenAirport> airports;
     std::vector<MapAp> all;
@@ -39,7 +47,9 @@ struct Scen {
 };
 std::vector<Scen> sScens;
 bool sScensListed = false;
-int sScenSel = 0, sScenAp = -1, sScenIdx = 0, sApScroll = 0;
+int sScenSel = 0, sScenAp = -1, sScenIdx = 0;
+int sQs = -1;               // the chosen quick start (index into Scen::quick), -1 none
+bool sPendMaxRain = false;  // Play Scenario from a quick start with maximum rain
 bool sComboOpen = false, sLoopPlay = false;
 double sLoopLast = 0;
 int sTimeDrag = 0;  // dragging the time slider
@@ -47,7 +57,6 @@ int sTimeDrag = 0;  // dragging the time slider
 constexpr int kPrevX = 322, kPrevY = 80, kPrev = 540;
 constexpr int kTimeY = kPrevY + kPrev + 12;  // slider row
 constexpr int kTimeX0 = kPrevX + 170, kTimeX1 = kPrevX + kPrev;  // slider track
-constexpr int kApRows = 14;
 Surf sPrev, sTimeSurf;
 Tex sPrevTex, sTimeTex;
 std::string sTimeKey;
@@ -115,6 +124,14 @@ void ListScens() {
             s.all.push_back(std::move(m));
         }
         for (const JVal& r : j["reports"].a) s.reports.push_back({r["t"].num(), r["lat"].num(), r["lon"].num(), r["where"].str()});
+        JVal q;
+        const std::string qtext = ReadAll(dir / "quick_starts.json");
+        if (!qtext.empty() && JParser(qtext).Parse(q))
+            for (const JVal& e : q["quick_starts"].a) {
+                QuickStart k;
+                k.name = e["name"].str(), k.airport = e["airport"].str(), k.t = IsoT(e["time"].str()), k.maxRain = e["max_rain"].truthy();
+                if (!k.name.empty() && !k.airport.empty() && k.t > 0) s.quick.push_back(std::move(k));
+            }
         sScens.push_back(std::move(s));
     }
     Log("Radar Station: " + std::to_string(sScens.size()) + " scenarios");
@@ -193,6 +210,12 @@ double ScenTime(const Scen& s) {
     if (s.frames.empty()) return s.start;
     sScenIdx = std::clamp(sScenIdx, 0, int(s.frames.size()) - 1);
     return s.frames[size_t(sScenIdx)].first;
+}
+// the start time Play Scenario uses: a quick start's own time, else the preview's scan
+const QuickStart* CurQuick(const Scen& s) { return sQs >= 0 && sQs < int(s.quick.size()) ? &s.quick[size_t(sQs)] : nullptr; }
+double StartTime(const Scen& s) {
+    const QuickStart* q = CurQuick(s);
+    return q ? q->t : ScenTime(s);
 }
 
 std::string DateStr(double t) {
@@ -277,12 +300,9 @@ void SetPvZoom(const Scen& sc, int z, double px = kPrev / 2.0, double py = kPrev
     sPvLat = c.cLat, sPvLon = c.cLon;
 }
 
-// Make a map pick the start airport: in the list already (as is, or on its paved runway for the paved pick), else
-// added to the list in distance order; selected, highlighted and scrolled into view.
-void ChoosePick(Scen& sc, bool paved) {
-    const int k = paved ? sPick.paved : sPick.any;
-    if (!sPick.on || k < 0 || k >= int(sc.all.size())) return;
-    const MapAp& m = sc.all[size_t(k)];
+// Make an airport of the area the start airport: in the list already (as is, or on its paved runway for the paved
+// pick), else added to the list in distance order; selected.
+void UseStartAirport(Scen& sc, const MapAp& m, bool paved) {
     ScenAirport ap;
     ap.id = m.id, ap.name = m.name, ap.lat = m.lat, ap.lon = m.lon, ap.picked = true;
     const bool usePaved = paved || (m.pft > 0 && m.pft >= m.ft);
@@ -306,7 +326,44 @@ void ChoosePick(Scen& sc, bool paved) {
         sc.airports.insert(it, ap);
     }
     sScenAp = idx;
-    sApScroll = std::max(0, idx - kApRows / 2);  // clamped when the list is drawn
+}
+void ChoosePick(Scen& sc, bool paved) {  // a map pick (right column): the start airport, the quick start goes
+    const int k = paved ? sPick.paved : sPick.any;
+    if (!sPick.on || k < 0 || k >= int(sc.all.size())) return;
+    sQs = -1;
+    UseStartAirport(sc, sc.all[size_t(k)], paved);
+}
+
+// A quick start: its airport becomes the start airport, the preview jumps to its time and zooms in around the airport.
+void ChooseQuick(Scen& sc, int i) {
+    if (i < 0 || i >= int(sc.quick.size())) return;
+    const QuickStart& q = sc.quick[size_t(i)];
+    int k = -1;
+    for (size_t j = 0; j < sc.all.size(); ++j)
+        if (sc.all[j].id == q.airport) k = int(j);
+    if (k < 0) {
+        Log("Radar Station: quick start \"" + q.name + "\": airport " + q.airport + " is not in this scenario's area");
+        return;
+    }
+    sc.airports.erase(std::remove_if(sc.airports.begin(), sc.airports.end(), [](const ScenAirport& a) { return a.picked; }),
+                      sc.airports.end());
+    sPick = MapPick{};
+    ++sPickSerial;
+    sQs = i;
+    UseStartAirport(sc, sc.all[size_t(k)], false);
+    if (!sc.frames.empty()) {  // the preview shows the scan nearest its time
+        int best = 0;
+        for (size_t j = 0; j < sc.frames.size(); ++j)
+            if (std::fabs(sc.frames[j].first - q.t) < std::fabs(sc.frames[size_t(best)].first - q.t)) best = int(j);
+        sScenIdx = best;
+    }
+    sLoopPlay = false;
+    sPvZoom = 2;  // 50 NM around the airport
+    sPvLat = sc.all[size_t(k)].lat, sPvLon = sc.all[size_t(k)].lon;
+    const View c = PrevView(sc);
+    sPvLat = c.cLat, sPvLon = c.cLon;
+    Log("Radar Station: quick start \"" + q.name + "\" - " + q.airport + ", " + DateStr(q.t) + " " + HhMm(q.t) +
+        (q.maxRain ? ", maximum rain" : ""));
 }
 
 // A click on the preview at (px, py) inside the square: find both airports, pick the closest.
@@ -315,6 +372,7 @@ void MapClick(int px, int py) {
     if (!sc || sc->all.empty() || sc->frames.empty()) return;
     double lat, lon;
     PvLatLon(PrevView(*sc), px, py, lat, lon);
+    sQs = -1;  // a map pick replaces the quick start (its time stays on the slider)
     // the previous pick's added rows go
     sc->airports.erase(std::remove_if(sc->airports.begin(), sc->airports.end(), [](const ScenAirport& a) { return a.picked; }),
                        sc->airports.end());
@@ -359,39 +417,36 @@ void BuildScenTab() {
     std::snprintf(facts, sizeof facts, "%s to %s - %zu tornado warnings, %zu reported tornadoes, %zu damage paths",
                   HhMm(sc->start).c_str(), HhMm(sc->end).c_str(), evs.size(), sc->reports.size(), sc->damage.size());
     Note(24, kTop + 112, 272, facts);
-    // airport list with scroll buttons
-    const int ly = kTop + 160, listY = ly + 20, rowH = 22, listH = kApRows * rowH + 8;
-    GroupBox(10, ly, 300, listH + 58, "Start airport");
-    Sunk(sChrome, 20, listY, 258, listH, t, t.well);
-    const int n = int(sc->airports.size());
-    sApScroll = std::clamp(sApScroll, 0, std::max(0, n - kApRows));
-    const ScenAirport* ap = CurAirport(*sc);
-    for (int i = 0; i < kApRows && sApScroll + i < n; ++i) {
-        const int idx = sApScroll + i, ry = listY + 4 + i * rowH;
-        const ScenAirport& a = sc->airports[size_t(idx)];
-        const bool on = ap && &a == ap;
-        if (on) sChrome.Fill(23, ry, 252, rowH - 1, C(0, 0, 128));
-        const float* col = on ? t.selText : t.wellText;
-        Text(28, ry + 3, a.id, col, true);
-        Text(78, ry + 3, Fit(a.name, 140), col);
-        Text(228, ry + 3, std::to_string(a.nm) + " NM", col);
-        sButtons.push_back({23, ry, 252, rowH - 1, kApRow0 + idx});
+    // quick starts: a chosen airport and time near a tornado (the start airport list's place, user 2026-12-10)
+    const int ly = kTop + 160, listY = ly + 20, rowH = 44, boxH = 372;
+    GroupBox(10, ly, 300, boxH, "Quick start");
+    const int nq = int(sc->quick.size()), rows = std::min(nq, 6);
+    if (nq > 0) {
+        Sunk(sChrome, 20, listY, 280, rows * rowH + 8, t, t.well);
+        for (int i = 0; i < rows; ++i) {
+            const QuickStart& q = sc->quick[size_t(i)];
+            const int ry = listY + 4 + i * rowH;
+            const bool on = i == sQs;
+            if (on) sChrome.Fill(23, ry, 274, rowH - 1, C(0, 0, 128));
+            const float* col = on ? t.selText : t.wellText;
+            std::string apName;
+            for (const MapAp& m : sc->all)
+                if (m.id == q.airport) apName = m.name;
+            Text(30, ry + 5, Fit(q.name, 260), col, true);
+            Text(30, ry + 23, Fit(DateStr(q.t) + " " + HhMm(q.t) + "  " + q.airport + " " + apName, 260), on ? t.selText : t.note);
+            sButtons.push_back({23, ry, 274, rowH - 1, kQsRow0 + i});
+        }
+        Note(24, listY + rows * rowH + 16, 272, "Starts at that airport and time, close to a tornado. Or set your own time "
+                                                "with the slider and right-click the map for an airport.");
+    } else {
+        Note(24, listY + 4, 272, "No quick starts for this scenario yet. Set the time with the slider and right-click the map "
+                                 "to pick an airport (else the scenario starts at " + sc->airport + ").");
     }
-    Btn(280, listY, 20, 20, kApUp, "^", false);
-    Btn(280, listY + listH - 20, 20, 20, kApDown, "v", false);
-    sChrome.Fill(280, listY + 22, 20, listH - 44, gSettings.dark ? C(46, 46, 46) : C(223, 223, 223));
-    if (n > kApRows) {
-        const int track = listH - 44, th = std::max(16, track * kApRows / n);
-        const int ty = listY + 22 + (track - th) * sApScroll / std::max(1, n - kApRows);
-        Raised(sChrome, 280, ty, 20, th, t);
-    }
-    const int nPicked = int(std::count_if(sc->airports.begin(), sc->airports.end(), [](const ScenAirport& a) { return a.picked; }));
-    Note(24, listY + listH + 6, 272, "The " + std::to_string(n - nPicked) + " airports nearest the action with a 3,000 ft+ runway" +
-                                         (nPicked ? ", plus your map pick." : ". Or right-click the map."));
-    // zoom (wheel on the map zooms too; drag pans)
-    GroupBox(10, kTop + 542, 300, 74, "Zoom");
+    // map: zoom (wheel on the map zooms too; drag pans) and the radar on / off
+    GroupBox(10, kTop + 542, 300, 74, "Map");
     static const char* kZl[] = {"Full", "100 NM", "50 NM", "25 NM"};
-    for (int i = 0; i < kPvZooms; ++i) Btn(20 + i * 70, kTop + 562, 66, 28, kPvZoom0 + i, kZl[i], sPvZoom == i);
+    for (int i = 0; i < kPvZooms; ++i) Btn(20 + i * 52, kTop + 562, 50, 28, kPvZoom0 + i, kZl[i], sPvZoom == i);
+    Btn(238, kTop + 562, 62, 28, kPvRadar, "Radar", gSettings.scenShowRadar);
     // preview well, time controls
     Sunk(sChrome, kPrevX - 2, kPrevY - 2, kPrev + 4, kPrev + 4, t, C(0, 0, 0));
     Btn(kPrevX, kTimeY, 36, 28, kStepBack, "<", false);
@@ -472,7 +527,7 @@ void BuildScenTab() {
         }
     }
     GroupBox(rx, sy, rw, 232, "Start");
-    Note(rx + 14, sy + 104, rw - 28, "Loads your current aircraft on the airport's longest runway and sets X-Plane's date and time. The scenario then plays in real time.");
+    Note(rx + 14, sy + 116, rw - 28, "Loads your current aircraft on the airport's longest runway and sets X-Plane's date and time. The scenario then plays in real time.");
     Btn(rx + 14, sy + 176, rw - 28, 44, kPlayScen, "Play Scenario", false);
     // the drop-down list, over everything (its rows are checked first)
     if (sComboOpen) {
@@ -518,7 +573,7 @@ void BuildPreview(Scen& sc, double t, bool flashOn) {
         for (int k = 0; k < 256; ++k) sPrevLut[k] = k ? DbzColour(k * sc.grid.scale + sc.grid.offset) : 0;
         sPrevPath = path;
     }
-    if (!sPrevPx.empty())
+    if (!sPrevPx.empty() && gSettings.scenShowRadar)  // the map's Radar button
         for (int j = 0; j < kPrev; ++j) {
             const double lat = v.cLat - (j + 0.5 - kPrev / 2.0) / v.ppLat;
             const int r = int(std::floor((sc.grid.latN - lat) / sc.grid.dLat + 0.5));
@@ -751,7 +806,18 @@ void StartPendingScenario() {
     }
     const std::string name = sPendScen;
     sPendScen.clear();
-    if (ScenarioModeStart(name, false)) Log("Radar Station: scenario " + name + " started");
+    if (ScenarioModeStart(name, false)) {
+        Log("Radar Station: scenario " + name + " started");
+        PreviewSetMaxRain(sPendMaxRain);  // a quick start with maximum rain (after the start: a stop clears it)
+        // every scenario's start applies its storms at once 20 s in (user, 2026-12-11: X-Plane's regenerate command no
+        // longer redraws them); scenarios/<name>/weather.json "start_apply_now": false turns it off for one scenario
+        JVal wj;
+        const std::string wt = ReadAll(fs::u8path(gPluginDir) / "scenarios" / fs::u8path(name) / "weather.json");
+        const bool off = !wt.empty() && JParser(wt).Parse(wj) && wj["start_apply_now"].type != JVal::Null &&
+                         !wj["start_apply_now"].truthy();
+        PreviewSetStartApplyNow(!off);
+    }
+    sPendMaxRain = false;
     sTab = 0;  // back to the radar
     sChromeKey.clear();
 }

@@ -5,6 +5,8 @@
 
 Downloads, once:
   - NOAA MRMS radar scans for the window (archive on AWS Open Data, noaa-mrms-pds), every product in PRODUCTS;
+    a scenario before that archive (it starts 14 Oct 2020) sets radar='iem_n0q': IEM's archived NEXRAD base
+    reflectivity mosaic every 5 min instead, reflectivity only (echo tops are then estimated, stormfind.cpp);
   - the tornado warnings of that window from the IEM archive (Iowa State; not the NWS warning system), with
     every update, and each product's text.
 Everything is cached in <project>/scenario_cache/, so a re-run downloads nothing it already has.
@@ -81,6 +83,15 @@ SCENARIOS = {
         notes='Start X-Plane at KFAR (Fargo), 2025-06-21 about 00:30 UTC (evening of the 20th local), real weather on. '
               'Enderlin tornado warnings FGF #15/#16 (Ransom/Cass) 02:58-04:30Z.',
     ),
+    '2013-05-31_el_reno': dict(
+        title='31 May 2013: El Reno, Oklahoma (the widest tornado on record, 2.6 mi) and the Oklahoma City storms',
+        start='2013-05-31T21:00:00Z', end='2013-06-01T01:30:00Z',
+        box=(31.2, 39.6, -102.7, -92.5),  # 250 nm tracking range around KOKC
+        airport=('KOKC', 35.393, -97.601),
+        radar='iem_n0q',  # before MRMS's AWS archive: NEXRAD base reflectivity mosaic only
+        notes='Start X-Plane at KOKC, 2013-05-31 about 21:00 UTC, real weather on. El Reno tornado (OUN) 23:03-23:43Z. '
+              'Radar: NEXRAD base reflectivity mosaic (IEM n0q), no echo tops / hail / rotation products.',
+    ),
     '2024-09-29_martinsville': dict(
         title='29 September 2024: unforecast tornado warnings around Martinsville, Virginia (no SPC tornado risk)',
         start='2024-09-29T18:30:00Z', end='2024-09-29T22:30:00Z',
@@ -115,6 +126,8 @@ def fetch(url, tries=4, pause=0.0):
                 time.sleep(pause)
             return data
         except Exception as e:  # network hiccup: wait and retry
+            if isinstance(e, urllib.error.HTTPError) and e.code == 404:
+                raise  # not there: no point asking again
             if k == tries - 1:
                 raise
             log('  retry %d after error: %s' % (k + 1, e))
@@ -143,7 +156,78 @@ def scan_time(key):
     return dt.datetime.strptime(m.group(1), '%Y%m%d-%H%M%S').replace(tzinfo=dt.timezone.utc) if m else None
 
 
+def radar_n0q(sc, out):
+    """A scenario before MRMS's AWS archive: IEM's NEXRAD base reflectivity mosaic (n0q: every 5 min, 0.005 deg,
+    archived since 2010), cropped by tornadoxp_radar cropn0q to the frames crop makes (0.01 deg)."""
+    start, end = parse_iso(sc['start']) - dt.timedelta(minutes=4), parse_iso(sc['end'])
+    latS, latN, lonW, lonE = sc['box']
+    cdir = os.path.join(CACHE, 'iem_n0q')
+    odir = os.path.join(out, 'radar', 'refl')
+    os.makedirs(cdir, exist_ok=True)
+    os.makedirs(odir, exist_ok=True)
+    stats_file = os.path.join(CACHE, 'crop_%s_refl.json' % os.path.basename(out))
+    stats = json.load(open(stats_file)) if os.path.exists(stats_file) else {}
+    t = start.replace(second=0, microsecond=0)
+    t += dt.timedelta(minutes=(-t.minute) % 5)
+    times = []
+    while t <= end:
+        times.append(t)
+        t += dt.timedelta(minutes=5)
+    log('refl: %d n0q mosaics in the window (IEM archive)' % len(times))
+    frames, grid, enc, missing = [], None, None, 0
+    for n, t in enumerate(times):
+        stem = 'n0q_' + t.strftime('%Y%m%d%H%M')
+        url = IEM + t.strftime('/archive/data/%Y/%m/%d/GIS/uscomp/') + stem
+        local, wld = os.path.join(cdir, stem + '.png'), os.path.join(cdir, stem + '.wld')
+        try:
+            for path, ext in ((local, '.png'), (wld, '.wld')):
+                if not os.path.exists(path):
+                    open(path + '.part', 'wb').write(fetch(url + ext, pause=0.5))
+                    os.replace(path + '.part', path)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            missing += 1
+            log('  %s: not in the archive, skipped' % stem)
+            continue
+        w = [float(x) for x in open(wld).read().split()]  # dx, 0, 0, dy, x0, y0 (centre of the top-left pixel)
+        name = t.strftime('%Y%m%d-%H%M%S') + '.png'
+        png = os.path.join(odir, name)
+        info = stats.get(name)
+        if info is None or not os.path.exists(png):
+            r = subprocess.run([EXE, 'cropn0q', local, png, repr(w[4]), repr(w[5]), repr(w[0]), repr(w[3]),
+                                str(latS), str(latN), str(lonW), str(lonE)], capture_output=True, text=True)
+            info = json.loads(r.stdout.strip() or '{"ok":false,"error":"no output"}')
+            if not info.get('ok'):
+                raise SystemExit('cropn0q failed for %s: %s %s' % (stem, info.get('error'), r.stderr))
+            stats[name] = info
+        g = {k: info[k] for k in ('nx', 'ny', 'lat_n', 'lon_w', 'dlat', 'dlon')}
+        if grid is None:
+            grid, enc = g, {k: info[k] for k in ('scale', 'offset', 'unit')}
+        elif g != grid:
+            raise SystemExit('refl: grid changed at %s' % name)
+        frames.append({'t': iso(t), 'file': 'refl/' + name, 'max': info['max']})
+        if (n + 1) % 10 == 0 or n + 1 == len(times):
+            log('  refl %d/%d' % (n + 1, len(times)))
+            json.dump(stats, open(stats_file, 'w'))
+    json.dump(stats, open(stats_file, 'w'))
+    if not frames:
+        raise SystemExit('no n0q mosaics found for the window')
+    index = {'source': 'NEXRAD base reflectivity mosaic (IEM n0q archive, Iowa State)%s' %
+                       (', %d of %d missing' % (missing, len(times)) if missing else ''),
+             'box': sc['box'], 'note': 'value = byte * scale + offset; byte 0 = nothing / no data. Rows north to south.',
+             # 'mrms' names the encoding (the bake and the plugin look it up by that name): n0q is stored exactly as
+             # MRMS's composite reflectivity is
+             'products': {'refl': {'mrms': 'MergedReflectivityQCComposite_00.50', 'from': 'IEM n0q (NEXRAD base reflectivity)',
+                                   'encoding': enc, 'grid': grid, 'frames': frames}}}
+    os.makedirs(os.path.join(out, 'radar'), exist_ok=True)
+    json.dump(index, open(os.path.join(out, 'radar', 'index.json'), 'w'), indent=1)
+    return index
+
+
 def radar(sc, out):
+    if sc.get('radar') == 'iem_n0q':
+        return radar_n0q(sc, out)
     start, end = parse_iso(sc['start']) - dt.timedelta(minutes=4), parse_iso(sc['end'])
     days = [(start.date() + dt.timedelta(days=k)).strftime('%Y%m%d') for k in range((end.date() - start.date()).days + 1)]
     latS, latN, lonW, lonE = sc['box']
@@ -312,7 +396,7 @@ def looks(sc, out, index, gj):
 
 def summary(sc, out, index, gj, made):
     L = ['TornadoXP historical scenario: ' + sc['title'], '',
-         'REAL past data, for offline replay only. Radar: NOAA MRMS archive. Warnings: IEM archive.',
+         'REAL past data, for offline replay only. Radar: %s. Warnings: IEM archive.' % index['source'],
          'Window: %s to %s.  Box: lat %.1f..%.1f, lon %.1f..%.1f.' % ((sc['start'], sc['end']) + tuple(sc['box'])),
          'Airport: %s (%.3f, %.3f).  %s' % (sc['airport'] + (sc['notes'],)), '', 'Radar products:']
     for short, p in index['products'].items():

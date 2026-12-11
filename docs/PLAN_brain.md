@@ -46,7 +46,7 @@ src/brain.cpp, no XPLM (offline-testable in tornadoxp_radar report).
 2. When: observed immediately; others after a random 0..brain.delay_max_min (8) minutes.
 3. Peak EF, hidden: Realistic = EF climatology (EF0 ~50, EF1 ~35, EF2 ~10, EF3 ~4, EF4 ~1, EF5 rare) shifted up by
    tornado % and CIG (CIG1 favours EF2+, CIG2 EF3+, CIG3 EF4+); Boosted (and Max) = 20/30/25/15/8/2. Floors: CONSIDERABLE >= EF2,
-   CATASTROPHIC >= EF3. Shapes: EF0-1 rope, EF2-3 cone, EF4-5 wedge.
+   CATASTROPHIC >= EF3. Shapes: EF0-1 rope, EF2-4 cone, EF5 wedge (EF4 moved to cone 2026-12-10).
 4. Lifetime: Brooks 2004 path length (Weibull per F/EF) / storm speed, clamped 2..90 min.
 5. Life curve (Phase 3): touchdown as rope -> strengthen to peak by ~1/3 of life (existing transitions) -> hold ->
    weaken -> rope out -> lift. Warning ends first -> rope out (B2).

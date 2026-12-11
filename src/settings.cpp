@@ -1,5 +1,6 @@
 // TornadoXP - the user's settings (Radar Station > Settings): loaded at plugin start, applied at once on every change
 // and saved to X-Plane's preferences folder (Output/preferences/TornadoXP.json), so a plugin reinstall keeps them.
+#include "brain.h"
 #include "json.h"
 #include "tornadoxp.h"
 
@@ -38,12 +39,15 @@ std::vector<Field> Fields(UserSettings& s) {
             {"master_volume", &s.masterVol, nullptr},     {"sirens_on", nullptr, &s.sirensOn},
             {"siren_volume", &s.sirenVol, nullptr},       {"roar_on", nullptr, &s.roarOn},
             {"roar_volume", &s.roarVol, nullptr},         {"winds_on", nullptr, &s.windsOn},
-            {"wind_strength", &s.windStrength, nullptr},  {"freeze_aircraft", nullptr, &s.freeze},
+            {"wind_strength", &s.windStrength, nullptr},  {"keep_on_reload", nullptr, &s.keepOnReload},
+            {"mark_tornadoes", nullptr, &s.markTornadoes},
+            {"scen_show_radar", nullptr, &s.scenShowRadar},
             {"dark_mode", nullptr, &s.dark},              {"show_radar", nullptr, &s.showRadar},
             {"show_counties", nullptr, &s.showCounties},  {"show_warnings", nullptr, &s.showWarnings},
             {"show_towns", nullptr, &s.showTowns},        {"show_rings", nullptr, &s.showRings},
             {"show_cancelled", nullptr, &s.showCancelled},
-            {"range_index", &s.rangeIdx, nullptr},        {"disclaimer_ack", &s.ackVersion, nullptr}};
+            {"range_index", &s.rangeIdx, nullptr},        {"disclaimer_ack", &s.ackVersion, nullptr},
+            {"setup_done", nullptr, &s.setupDone}};
 }
 }  // namespace
 
@@ -96,7 +100,9 @@ void SettingsSave() {
 // Push the settings to the parts they control. Volumes and the wind strength are read where they are used.
 void SettingsApply() {
     UserSettings& s = gSettings;
-    s.brainMode = std::clamp(s.brainMode, 0, 3);
+    // live mode's dice: realistic, boosted or max. Historical is no longer a choice (scenarios always use it, user
+    // 2026-12-10): a saved historical (3) or anything else out of range becomes realistic.
+    if (s.brainMode < kBrainRealistic || s.brainMode > kBrainMax) s.brainMode = kBrainRealistic;
     s.rangeIdx = std::clamp(s.rangeIdx, 0, 3);
     s.windowMode = std::clamp(s.windowMode, 0, 2);
     for (int* v : {&s.radioVol, &s.masterVol, &s.sirenVol, &s.roarVol}) *v = std::clamp(*v, 0, 100);
@@ -107,10 +113,6 @@ void SettingsApply() {
     if (SirensOn() != s.sirensOn) SirensSetOn(s.sirensOn);
     if (RoarOn() != s.roarOn) RoarSetOn(s.roarOn);
     if (FlightOn() != s.windsOn) FlightSetOn(s.windsOn);
-    if (gState.freezeAircraft != s.freeze) {
-        gState.freezeAircraft = s.freeze;
-        PreviewApplyFreeze();
-    }
 }
 
 }  // namespace tx

@@ -177,7 +177,8 @@ void Scan(const XPLMCameraPosition_t& cam) {
                 st.x = x;
                 st.z = z;
                 if (!st.haveY) st.y = cam.y;  // until a sound starts and the ground is probed
-                const bool on = Covered(s) || (sPreview && dh <= previewM);
+                // a scenario's first siren.start_delay_s are quiet (then the covered sirens start, staggered)
+                const bool on = (Covered(s) && !ScenarioStartQuiet(Tune("siren.start_delay_s", 45))) || (sPreview && dh <= previewM);
                 if (on && !st.on) {
                     std::uniform_real_distribution<double> u(0, std::max(0.0f, Tune("siren.stagger_s", 8)));
                     st.nextStart = sNow + u(sRng);

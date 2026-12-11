@@ -224,6 +224,7 @@ Dwight and others), office TOP.
   - checkboxes: full labels, truth markers, cell footprints, ended polygons, freeze aircraft.
 - Commands tornadoxp/feed_start, feed_stop, focus_next, focus_prev (bindable; drivable from the web API).
 - Preview cameras target the focused storm in feed mode. Freezing the aircraft becomes optional.
+  (2026-12-10: the freeze aircraft option was removed entirely; the aircraft is never frozen.)
 - build.ps1: deploy map/; create feed/; keep test_warnings for replay.
 - CMakeLists.txt: new source files.
 - gen_art.py: icon sheet; new tunables (feed.*, wx.max_reports, wx.max_range_km, tier.*).

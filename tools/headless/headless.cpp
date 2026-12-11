@@ -4,7 +4,8 @@
 // only count what they are asked to do.
 //
 //   tornadoxp_headless <repo> <scenario> <start ISO> <end ISO> <aircraft lat> <lon> [key=value ...] [--seeds N]
-// key=value override tornado.cfg (e.g. brain.mode=1 brain.gate_min_prob=0.10). Writes <repo>/build/headless.log
+// key=value override tornado.cfg (e.g. brain.mode=1 brain.gate_min_prob=0.10). Scenarios replay their damage paths
+// (historical) like the plugin; brain.scenario_dice=1 rolls brain.mode's dice instead. Writes <repo>/build/headless.log
 // (every plugin log line, stamped with the sim time) and prints a summary; --seeds N then replays every brain
 // decision of the run with N other dice in both modes for statistics.
 #include "tornadoxp.h"
@@ -124,6 +125,7 @@ bool LiveFeedStart(double, double) { return false; }
 void LiveFeedStop() {}
 void LiveFeedEnsure(float) {}
 void RadarWinShow() {}
+bool RadarWinPendingStart() { return false; }
 // tornado.cpp: remember a little per tornado
 struct FakeTw { Shape shape = Rope; int ef = 0; };
 static std::map<int, FakeTw> sTw;
@@ -339,7 +341,7 @@ int main(int argc, char** argv) {
 
     std::printf("Headless run %s %s-%s UTC, aircraft %.3f, %.3f, %s mode, gate %s (min %.0f%%, buffer %.0f km): %.1f s\n",
                 scen.c_str(), HHMM(t0).c_str(), HHMM(t1).c_str(), gAcLat, gAcLon,
-                tx::BrainModeName(int(std::lround(tx::Tune("brain.mode", 0)))), tx::Tune("brain.gate", 1) > 0.5f ? "on" : "off",
+                (tx::Tune("brain.scenario_dice", 0) > 0.5f ? tx::BrainModeName(int(std::lround(tx::Tune("brain.mode", 0)))) : "historical"), tx::Tune("brain.gate", 1) > 0.5f ? "on" : "off",
                 tx::Tune("brain.gate_min_prob", 0.02f) * 100, tx::Tune("brain.gate_buffer_km", 10), secs);
     std::printf("  storms: %d spawned by the gate, %d spawned by a warning outside it, %d made from warnings (no radar storm);"
                 " at most %d at once; gate held back up to %d\n",
